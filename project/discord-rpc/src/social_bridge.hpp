@@ -27,6 +27,11 @@ namespace hxdiscord_social
 		int partyMax;
 		int partyPrivacy;
 		Button buttons[2];
+		int statusDisplayType;
+		const char *stateUrl;
+		const char *detailsUrl;
+		const char *largeImageUrl;
+		const char *smallImageUrl;
 	};
 
 	struct User
@@ -41,7 +46,8 @@ namespace hxdiscord_social
 	{
 		Ready,
 		Disconnected,
-		Errored
+		Errored,
+		AuthorizationRequired
 	};
 
 	typedef void (*EventCallback)(Event event, int code, const char *message);
@@ -58,4 +64,8 @@ namespace hxdiscord_social
 	void SetName(const char *name);
 	bool Online();
 	void SetStoragePath(const char *path);
+	void Authorize();
+	void SignOut();
+	bool Authorized();
+	void SetAutoAuthorize(bool enabled);
 }

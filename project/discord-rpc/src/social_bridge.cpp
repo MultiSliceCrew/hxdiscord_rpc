@@ -49,10 +49,16 @@ namespace
 		int partyMax = 0;
 		int partyPrivacy = 0;
 		StoredButton buttons[2];
+		int statusDisplayType = 0;
+		std::optional<std::string> stateUrl;
+		std::optional<std::string> detailsUrl;
+		std::optional<std::string> largeImageUrl;
+		std::optional<std::string> smallImageUrl;
 
 		bool operator==(const StoredPresence &other) const
 		{
-			return type == other.type && state == other.state && details == other.details && startTimestamp == other.startTimestamp &&
+			return statusDisplayType == other.statusDisplayType && stateUrl == other.stateUrl && detailsUrl == other.detailsUrl &&
+				largeImageUrl == other.largeImageUrl && smallImageUrl == other.smallImageUrl && type == other.type && state == other.state && details == other.details && startTimestamp == other.startTimestamp &&
 				endTimestamp == other.endTimestamp && largeImageKey == other.largeImageKey && largeImageText == other.largeImageText &&
 				smallImageKey == other.smallImageKey && smallImageText == other.smallImageText && partyId == other.partyId &&
 				partySize == other.partySize && partyMax == other.partyMax && partyPrivacy == other.partyPrivacy && buttons[0] == other.buttons[0] &&
@@ -76,6 +82,9 @@ namespace
 	std::string StoragePath;
 	bool Authorizing = false;
 	bool AuthorizeDenied = false;
+	bool AutoAuthorize = false;
+	bool Authenticated = false;
+	bool AskedForAuthorization = false;
 	bool Refreshing = false;
 	bool RefreshPending = false;
 	int RefreshAttempts = 0;
@@ -144,6 +153,11 @@ namespace
 			stored.buttons[i].label = Text(presence.buttons[i].label);
 			stored.buttons[i].url = Text(presence.buttons[i].url);
 		}
+		stored.statusDisplayType = presence.statusDisplayType;
+		stored.stateUrl = Text(presence.stateUrl);
+		stored.detailsUrl = Text(presence.detailsUrl);
+		stored.largeImageUrl = Text(presence.largeImageUrl);
+		stored.smallImageUrl = Text(presence.smallImageUrl);
 		return stored;
 	}
 
@@ -155,6 +169,10 @@ namespace
 		activity.SetType(static_cast<discordpp::ActivityTypes>(presence.type));
 		activity.SetState(presence.state);
 		activity.SetDetails(presence.details);
+		activity.SetStateUrl(presence.state ? presence.stateUrl : std::optional<std::string>());
+		activity.SetDetailsUrl(presence.details ? presence.detailsUrl : std::optional<std::string>());
+		if (presence.statusDisplayType >= 0 && presence.statusDisplayType <= 2)
+			activity.SetStatusDisplayType(static_cast<discordpp::StatusDisplayTypes>(presence.statusDisplayType));
 
 		const uint64_t start = Millis(presence.startTimestamp);
 		const uint64_t end = Millis(presence.endTimestamp);
@@ -175,6 +193,8 @@ namespace
 			assets.SetLargeText(presence.largeImageKey ? presence.largeImageText : std::optional<std::string>());
 			assets.SetSmallImage(presence.smallImageKey);
 			assets.SetSmallText(presence.smallImageKey ? presence.smallImageText : std::optional<std::string>());
+			assets.SetLargeUrl(presence.largeImageKey ? presence.largeImageUrl : std::optional<std::string>());
+			assets.SetSmallUrl(presence.smallImageKey ? presence.smallImageUrl : std::optional<std::string>());
 			activity.SetAssets(assets);
 		}
 
@@ -252,6 +272,8 @@ namespace
 
 	void Authorize();
 
+	void RequireAuthorization();
+
 	void TokenReceived(discordpp::ClientResult result, std::string accessToken, std::string refreshToken, discordpp::AuthorizationTokenType tokenType,
 		int32_t expiresIn, std::string scopes)
 	{
@@ -276,12 +298,16 @@ namespace
 			}
 
 			DeleteRefreshToken();
+			Authenticated = false;
 			Report(hxdiscord_social::Event::Errored, static_cast<int>(result.ErrorCode()), result.Error());
-			Authorize();
+			AskedForAuthorization = false;
+			RequireAuthorization();
 			return;
 		}
 
 		RefreshAttempts = 0;
+		Authenticated = true;
+		AskedForAuthorization = false;
 		SaveRefreshToken(refreshToken);
 
 		Client->UpdateToken(tokenType, accessToken, [](discordpp::ClientResult updated) {
@@ -302,6 +328,21 @@ namespace
 		});
 	}
 
+	void RequireAuthorization()
+	{
+		if (AutoAuthorize)
+		{
+			Authorize();
+			return;
+		}
+
+		if (AskedForAuthorization)
+			return;
+
+		AskedForAuthorization = true;
+		Report(hxdiscord_social::Event::AuthorizationRequired, 0, std::string());
+	}
+
 	void Refresh()
 	{
 		if (!Client || Refreshing)
@@ -310,7 +351,8 @@ namespace
 		const std::string token = LoadRefreshToken();
 		if (token.empty())
 		{
-			Authorize();
+			Authenticated = false;
+			RequireAuthorization();
 			return;
 		}
 
@@ -470,6 +512,8 @@ namespace hxdiscord_social
 			Reset();
 			Authorizing = false;
 			AuthorizeDenied = false;
+			AskedForAuthorization = false;
+			Authenticated = !LoadRefreshToken().empty();
 			Refreshing = false;
 			RefreshPending = false;
 			RefreshAttempts = 0;
@@ -576,7 +620,8 @@ namespace hxdiscord_social
 		if (networkBack && RefreshPending)
 			RefreshAt = now + NetworkSettle;
 
-		if (RefreshPending && IsOnline && !Refreshing && !Authorizing && now >= RefreshAt && Client->GetStatus() == discordpp::Client::Status::Disconnected)
+		if (RefreshPending && Authenticated && IsOnline && !Refreshing && !Authorizing && now >= RefreshAt &&
+			Client->GetStatus() == discordpp::Client::Status::Disconnected)
 			Refresh();
 
 		if (InFlight && now - SentAt > RequestTimeout)
@@ -652,6 +697,48 @@ namespace hxdiscord_social
 			Attempts = 0;
 			NextAttempt = Clock::time_point{};
 		}
+	}
+
+	void Authorize()
+	{
+		std::lock_guard<std::recursive_mutex> guard(Lock);
+
+		if (!Client)
+			return;
+
+		AuthorizeDenied = false;
+		AskedForAuthorization = false;
+		::Authorize();
+	}
+
+	void SignOut()
+	{
+		std::lock_guard<std::recursive_mutex> guard(Lock);
+
+		DeleteRefreshToken();
+		Authenticated = false;
+		AskedForAuthorization = true;
+		RefreshPending = false;
+
+		if (!Client)
+			return;
+
+		if (IsReady())
+			Client->ClearRichPresence();
+
+		Client->Disconnect();
+	}
+
+	bool Authorized()
+	{
+		std::lock_guard<std::recursive_mutex> guard(Lock);
+		return Authenticated;
+	}
+
+	void SetAutoAuthorize(bool enabled)
+	{
+		std::lock_guard<std::recursive_mutex> guard(Lock);
+		AutoAuthorize = enabled;
 	}
 
 	void SetOnline(bool online)

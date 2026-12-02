@@ -86,6 +86,7 @@ typedef struct DiscordEventHandlers
 	void (*joinGame)(const char *joinSecret);
 	void (*spectateGame)(const char *spectateSecret);
 	void (*joinRequest)(const DiscordUser *request);
+	void (*authorizationRequired)(void);
 } DiscordEventHandlers;
 
 void Discord_Register(const char *applicationId, const char *command);
@@ -103,3 +104,9 @@ void Discord_ClearPresence(void);
 void Discord_SetActivityName(const char *name);
 void Discord_Respond(const char *userid, DiscordActivityJoinRequestReply reply);
 void Discord_UpdateHandlers(DiscordEventHandlers *handlers);
+bool Discord_UsesSocialSdk(void);
+bool Discord_IsAuthorized(void);
+void Discord_Authorize(void);
+void Discord_SignOut(void);
+void Discord_SetAutoAuthorize(bool enabled);
+void Discord_SetStoragePath(const char *path);

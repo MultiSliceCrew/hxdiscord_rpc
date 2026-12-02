@@ -123,6 +123,10 @@ void Discord_RunCallbacks(void)
 				if (handlers.errored != nullptr)
 					handlers.errored(entry.code, entry.message.c_str());
 				break;
+			case hxdiscord_social::Event::AuthorizationRequired:
+				if (handlers.authorizationRequired != nullptr)
+					handlers.authorizationRequired();
+				break;
 		}
 	}
 }
@@ -159,6 +163,11 @@ void Discord_UpdatePresence(const DiscordRichPresence *presence)
 		data.buttons[i].label = presence->buttons[i].label;
 		data.buttons[i].url = presence->buttons[i].url;
 	}
+	data.statusDisplayType = presence->statusDisplayType;
+	data.stateUrl = presence->stateUrl;
+	data.detailsUrl = presence->detailsUrl;
+	data.largeImageUrl = presence->largeImageUrl;
+	data.smallImageUrl = presence->smallImageUrl;
 
 	hxdiscord_social::Update(data);
 }
@@ -184,4 +193,34 @@ void Discord_UpdateHandlers(DiscordEventHandlers *handlers)
 	std::lock_guard<std::mutex> guard(HandlerLock);
 	if (handlers != nullptr)
 		Handlers = *handlers;
+}
+
+bool Discord_UsesSocialSdk(void)
+{
+	return true;
+}
+
+bool Discord_IsAuthorized(void)
+{
+	return hxdiscord_social::Authorized();
+}
+
+void Discord_Authorize(void)
+{
+	hxdiscord_social::Authorize();
+}
+
+void Discord_SignOut(void)
+{
+	hxdiscord_social::SignOut();
+}
+
+void Discord_SetAutoAuthorize(bool enabled)
+{
+	hxdiscord_social::SetAutoAuthorize(enabled);
+}
+
+void Discord_SetStoragePath(const char *path)
+{
+	hxdiscord_social::SetStoragePath(path);
 }

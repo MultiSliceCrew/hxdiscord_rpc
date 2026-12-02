@@ -120,6 +120,13 @@ namespace
 		push(fromUser(DiscordQueueEventType_JoinRequest, user));
 	}
 
+	void onAuthorizationRequired(void)
+	{
+		QueuedEvent event;
+		event.type = DiscordQueueEventType_AuthorizationRequired;
+		push(std::move(event));
+	}
+
 	const char *give(const std::string &value)
 	{
 		returned = value;
@@ -136,6 +143,7 @@ void DiscordQueue_Initialize(const char *applicationId, bool autoRegister, const
 	handlers.joinGame = onJoinGame;
 	handlers.spectateGame = onSpectateGame;
 	handlers.joinRequest = onJoinRequest;
+	handlers.authorizationRequired = onAuthorizationRequired;
 	Discord_Initialize(applicationId, &handlers, autoRegister, optionalSteamId);
 }
 
@@ -300,4 +308,34 @@ void DiscordQueue_UpdatePresenceEx(int type, const char *state, const char *deta
 void DiscordQueue_SetActivityName(const char *name)
 {
 	Discord_SetActivityName(nullIfEmpty(name));
+}
+
+bool DiscordQueue_UsesSocialSdk(void)
+{
+	return Discord_UsesSocialSdk();
+}
+
+bool DiscordQueue_IsAuthorized(void)
+{
+	return Discord_IsAuthorized();
+}
+
+void DiscordQueue_Authorize(void)
+{
+	Discord_Authorize();
+}
+
+void DiscordQueue_SignOut(void)
+{
+	Discord_SignOut();
+}
+
+void DiscordQueue_SetAutoAuthorize(bool enabled)
+{
+	Discord_SetAutoAuthorize(enabled);
+}
+
+void DiscordQueue_SetStoragePath(const char *path)
+{
+	Discord_SetStoragePath(nullIfEmpty(path));
 }

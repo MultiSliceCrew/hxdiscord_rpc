@@ -8,4 +8,9 @@
 		<config:android extension="org.haxe.extension.DiscordSocialInit" />
 		<config:android permission="android.permission.ACCESS_NETWORK_STATE" />
 	</section>
+
+	<section if="ios DISCORD_SOCIAL_SDK">
+		<dependency path="${DISCORD_SOCIAL_SDK}/ios/discord_partner_sdk.xcframework" embed="true" />
+		<template path="${DISCORD_SOCIAL_SDK}/templates" />
+	</section>
 </project>

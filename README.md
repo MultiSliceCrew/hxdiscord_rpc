@@ -15,7 +15,7 @@ haxelib install hxdiscord_rpc
 ```
 Or through `Git`, if you want the latest updates
 ```bash
-haxelib git hxdiscord_rpc https://github.com/MAJigsaw77/hxdiscord_rpc.git
+haxelib git hxdiscord_rpc https://github.com/MultiSliceCrew/hxdiscord_rpc.git
 ```
 
 ### Usage
@@ -52,6 +52,19 @@ function update():Void
 `DiscordPresence` keeps plain Haxe strings and sends them as UTF-8, so accents and emoji show correctly. The raw `Discord` and `Types` bindings are still available.
 
 `statusDisplayType` picks what the member list shows (0 name, 1 state, 2 details), `stateUrl`, `detailsUrl`, `largeImageUrl` and `smallImageUrl` make those fields clickable, and `startNow`, `countdown` and `progress` fill the timestamps. Party info is now sent together with buttons; only secrets are dropped when buttons are set, as Discord requires.
+
+### Android and iOS
+
+On desktop the library talks to the Discord app over IPC, as Discord RPC always did. On Android and iOS it uses the [Discord Social SDK](https://discord.com/developers/docs/discord-social-sdk/overview) instead, which needs the player to connect their Discord account once.
+
+1. Download the Social SDK zip from the Discord Developer Portal.
+2. Prepare it for your application id:
+```bash
+python3 tools/prepare_social_sdk.py DiscordSocialSdk.zip discord-social-sdk --app-id YOUR_APPLICATION_ID --platforms android,ios
+```
+3. Build with `-DDISCORD_SOCIAL_SDK=/full/path/to/discord-social-sdk`. Android gets the library, the sign in activity and the network listener, and iOS gets the embedded framework and the `discord-YOUR_APPLICATION_ID` URL scheme.
+
+The player is never sent to Discord on their own. When there is no saved sign in, `AuthorizationRequired` arrives and the game shows a button that calls `DiscordEvents.authorize()`. After that the refresh token is saved and every launch connects by itself. `DiscordEvents.signOut()` forgets it, `DiscordEvents.authorized` tells if the player is signed in, `DiscordEvents.socialSdk` tells which backend is in use, and `DiscordEvents.autoAuthorize = true` restores the old behaviour of opening the sign in at start.
 
 ### Usage Example
 

@@ -56,4 +56,22 @@ extern class DiscordQueue
 
 	@:native('DiscordQueue_SetActivityName')
 	static function SetActivityName(name:cpp.ConstCharStar):Void;
+
+	@:native('DiscordQueue_UsesSocialSdk')
+	static function UsesSocialSdk():Bool;
+
+	@:native('DiscordQueue_IsAuthorized')
+	static function IsAuthorized():Bool;
+
+	@:native('DiscordQueue_Authorize')
+	static function Authorize():Void;
+
+	@:native('DiscordQueue_SignOut')
+	static function SignOut():Void;
+
+	@:native('DiscordQueue_SetAutoAuthorize')
+	static function SetAutoAuthorize(enabled:Bool):Void;
+
+	@:native('DiscordQueue_SetStoragePath')
+	static function SetStoragePath(path:cpp.ConstCharStar):Void;
 }

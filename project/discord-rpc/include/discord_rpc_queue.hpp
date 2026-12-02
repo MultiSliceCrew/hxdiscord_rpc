@@ -10,7 +10,8 @@ typedef enum DiscordQueueEventType
 	DiscordQueueEventType_Errored = 3,
 	DiscordQueueEventType_JoinGame = 4,
 	DiscordQueueEventType_SpectateGame = 5,
-	DiscordQueueEventType_JoinRequest = 6
+	DiscordQueueEventType_JoinRequest = 6,
+	DiscordQueueEventType_AuthorizationRequired = 7
 } DiscordQueueEventType;
 
 typedef enum DiscordQueueField
@@ -49,3 +50,9 @@ void DiscordQueue_UpdatePresenceEx(int type, const char *state, const char *deta
 	const char *spectateSecret, bool instance, int statusDisplayType, const char *stateUrl, const char *detailsUrl, const char *largeImageUrl,
 	const char *smallImageUrl);
 void DiscordQueue_SetActivityName(const char *name);
+bool DiscordQueue_UsesSocialSdk(void);
+bool DiscordQueue_IsAuthorized(void);
+void DiscordQueue_Authorize(void);
+void DiscordQueue_SignOut(void);
+void DiscordQueue_SetAutoAuthorize(bool enabled);
+void DiscordQueue_SetStoragePath(const char *path);

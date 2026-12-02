@@ -24,6 +24,7 @@ enum DiscordEvent
 	JoinGame(secret:String);
 	SpectateGame(secret:String);
 	JoinRequest(user:DiscordUserData);
+	AuthorizationRequired;
 }
 
 class DiscordPresence
@@ -125,6 +126,14 @@ class DiscordEvents
 
 	public static var user(get, never):Null<DiscordUserData>;
 
+	public static var socialSdk(get, never):Bool;
+
+	public static var authorized(get, never):Bool;
+
+	public static var autoAuthorize(default, set):Bool = false;
+
+	public static var storagePath(default, set):Null<String> = null;
+
 	public static function init(applicationId:String, autoRegister:Bool = false, ?steamId:String):Bool
 	{
 		if (!Discord.IsSupported() || applicationId == null || applicationId.length == 0)
@@ -132,6 +141,19 @@ class DiscordEvents
 
 		if (initialized)
 			DiscordQueue.Shutdown();
+
+		if (DiscordQueue.UsesSocialSdk())
+		{
+			if (storagePath == null)
+			{
+				#if (lime && !android)
+				storagePath = lime.system.System.applicationStorageDirectory;
+				#end
+			}
+			else
+				DiscordQueue.SetStoragePath(utf8(storagePath));
+			DiscordQueue.SetAutoAuthorize(autoAuthorize);
+		}
 
 		DiscordQueue.Initialize(utf8(applicationId), autoRegister, utf8(steamId));
 		initialized = true;
@@ -166,6 +188,7 @@ class DiscordEvents
 			case 4: JoinGame(field(1));
 			case 5: SpectateGame(field(1));
 			case 6: JoinRequest(readUser());
+			case 7: AuthorizationRequired;
 			default: null;
 		}
 	}
@@ -194,6 +217,17 @@ class DiscordEvents
 			utf8(presence.button1Url), utf8(presence.button2Label), utf8(presence.button2Url), utf8(presence.matchSecret),
 			utf8(presence.joinSecret), utf8(presence.spectateSecret), presence.instance, presence.statusDisplayType, utf8(presence.stateUrl),
 			utf8(presence.detailsUrl), utf8(presence.largeImageUrl), utf8(presence.smallImageUrl));
+	}
+
+	public static function authorize():Void
+	{
+		if (initialized)
+			DiscordQueue.Authorize();
+	}
+
+	public static function signOut():Void
+	{
+		DiscordQueue.SignOut();
 	}
 
 	public static function setActivityName(name:String):Void
@@ -250,6 +284,37 @@ class DiscordEvents
 	static function get_supported():Bool
 	{
 		return Discord.IsSupported();
+	}
+
+	static function get_socialSdk():Bool
+	{
+		return DiscordQueue.UsesSocialSdk();
+	}
+
+	static function get_authorized():Bool
+	{
+		return DiscordQueue.IsAuthorized();
+	}
+
+	static function set_autoAuthorize(value:Bool):Bool
+	{
+		autoAuthorize = value;
+		DiscordQueue.SetAutoAuthorize(value);
+		return value;
+	}
+
+	static function set_storagePath(value:Null<String>):Null<String>
+	{
+		storagePath = value;
+		if (value != null)
+		{
+			var path:String = value;
+			while (path.length > 1 && (StringTools.endsWith(path, '/') || StringTools.endsWith(path, '\\')))
+				path = path.substr(0, path.length - 1);
+			storagePath = path;
+			DiscordQueue.SetStoragePath(utf8(path));
+		}
+		return storagePath;
 	}
 
 	static function get_ready():Bool

@@ -410,4 +410,9 @@ extern class DiscordEventHandlers
 	 * Callback for when the client receives a join request.
 	 */
 	var joinRequest:cpp.Callable<(request:cpp.RawConstPointer<DiscordUser>) -> Void>;
+
+	/**
+	 * Callback for when the Social SDK needs the player to connect their Discord account.
+	 */
+	var authorizationRequired:cpp.Callable<() -> Void>;
 }

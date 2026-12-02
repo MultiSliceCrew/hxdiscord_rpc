@@ -587,3 +587,27 @@ void Discord_UpdateHandlers(DiscordEventHandlers *newHandlers)
 		Handlers = {};
 	}
 }
+
+bool Discord_UsesSocialSdk(void)
+{
+	return false;
+}
+
+bool Discord_IsAuthorized(void)
+{
+	return true;
+}
+
+void Discord_Authorize(void) {}
+
+void Discord_SignOut(void) {}
+
+void Discord_SetAutoAuthorize(bool enabled)
+{
+	(void)enabled;
+}
+
+void Discord_SetStoragePath(const char *path)
+{
+	(void)path;
+}

@@ -33,6 +33,30 @@ AUTH_ACTIVITY = '''
 '''
 
 
+IOS_PLIST = '''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>discord</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>discord-{app_id}</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>discord</string>
+	</array>
+</dict>
+</plist>
+'''
+
+
 def find(names, suffix):
     for name in names:
         if name.endswith(suffix):
@@ -83,6 +107,7 @@ def main():
     parser.add_argument('--app-id', required=True, help='Discord application id used for the discord-APP_ID redirect scheme')
     parser.add_argument('--debug', action='store_true')
     parser.add_argument('--keep-voice', action='store_true')
+    parser.add_argument('--platforms', default='android,ios', help='comma separated list: android, ios')
     args = parser.parse_args()
 
     if not args.app_id.isdigit():
@@ -90,12 +115,17 @@ def main():
 
     flavor = 'debug' if args.debug else 'release'
 
+    platforms = set(part.strip().lower() for part in args.platforms.split(',') if part.strip())
+    unknown = platforms - {'android', 'ios'}
+    if unknown or not platforms:
+        sys.exit('--platforms takes android, ios or both')
+
+    prepared = []
     with zipfile.ZipFile(args.sdk) as archive:
         names = archive.namelist()
-        aar_name = find(names, 'lib/' + flavor + '/discord_partner_sdk.aar')
         header = find(names, 'include/discordpp.h')
         c_header = find(names, 'include/cdiscord.h')
-        if aar_name is None or header is None or c_header is None:
+        if header is None or c_header is None:
             sys.exit('The zip does not look like the Discord Social SDK')
 
         if os.path.exists(args.output):
@@ -106,23 +136,67 @@ def main():
             with open(os.path.join(args.output, 'include', os.path.basename(name)), 'wb') as handle:
                 handle.write(archive.read(name))
 
-        aar, libraries = patch_aar(archive.read(aar_name), args.keep_voice, args.app_id)
+        if 'android' in platforms:
+            aar_name = find(names, 'lib/' + flavor + '/discord_partner_sdk.aar')
+            if aar_name is None:
+                sys.exit('The zip has no Android library')
 
-    module = os.path.join(args.output, 'gradle')
-    os.makedirs(module)
-    with open(os.path.join(module, 'discord_partner_sdk.aar'), 'wb') as handle:
-        handle.write(aar)
+            aar, libraries = patch_aar(archive.read(aar_name), args.keep_voice, args.app_id)
 
-    for abi, content in libraries.items():
-        folder = os.path.join(args.output, 'jni', abi)
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, 'libdiscord_partner_sdk.so'), 'wb') as handle:
-            handle.write(content)
+            module = os.path.join(args.output, 'gradle')
+            os.makedirs(module)
+            with open(os.path.join(module, 'discord_partner_sdk.aar'), 'wb') as handle:
+                handle.write(aar)
 
-    with open(os.path.join(module, 'build.gradle'), 'w') as handle:
-        handle.write(BUILD_GRADLE)
+            for abi, content in libraries.items():
+                folder = os.path.join(args.output, 'jni', abi)
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, 'libdiscord_partner_sdk.so'), 'wb') as handle:
+                    handle.write(content)
 
-    print('Discord Social SDK ready in ' + args.output + ' for ' + ', '.join(sorted(libraries)))
+            with open(os.path.join(module, 'build.gradle'), 'w') as handle:
+                handle.write(BUILD_GRADLE)
+
+            prepared.append('android (' + ', '.join(sorted(libraries)) + ')')
+
+        if 'ios' in platforms:
+            prefix = None
+            marker = 'lib/' + flavor + '/discord_partner_sdk.xcframework/'
+            for name in names:
+                index = name.find(marker)
+                if index >= 0:
+                    prefix = name[:index + len(marker)]
+                    break
+            if prefix is None:
+                sys.exit('The zip has no iOS framework')
+
+            target = os.path.join(args.output, 'ios', 'discord_partner_sdk.xcframework')
+            for info in archive.infolist():
+                if not info.filename.startswith(prefix) or info.filename.endswith('/'):
+                    continue
+                relative = info.filename[len(prefix):]
+                path = os.path.join(target, *relative.split('/'))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                mode = (info.external_attr >> 16) & 0o170777
+                if mode & 0o170000 == 0o120000:
+                    link = archive.read(info).decode('utf-8')
+                    if os.path.lexists(path):
+                        os.remove(path)
+                    os.symlink(link, path)
+                    continue
+                with open(path, 'wb') as handle:
+                    handle.write(archive.read(info))
+                if mode & 0o111:
+                    os.chmod(path, 0o755)
+
+            template = os.path.join(args.output, 'templates', 'ios', 'template', '{{app.file}}')
+            os.makedirs(template)
+            with open(os.path.join(template, 'DiscordSocial-Info.plist'), 'w') as handle:
+                handle.write(IOS_PLIST.format(app_id=args.app_id))
+
+            prepared.append('ios')
+
+    print('Discord Social SDK ready in ' + args.output + ' for ' + ', '.join(prepared))
 
 
 if __name__ == '__main__':

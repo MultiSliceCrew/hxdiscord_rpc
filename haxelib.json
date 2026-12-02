@@ -1,6 +1,6 @@
 {
 	"name": "hxdiscord_rpc",
-	"url": "https://github.com/BrenninhoTools/hxdiscord_rpc",
+	"url": "https://github.com/MultiSliceCrew/hxdiscord_rpc",
 	"license": "MIT",
 	"tags": [
 		"cpp",
@@ -11,8 +11,8 @@
 		"ios"
 	],
 	"description": "Haxe/hxcpp @:native bindings for Discord RPC.",
-	"version": "1.8.0",
-	"releasenote": "Status display type, clickable state/details/image URLs, party sent alongside buttons, presence helpers and setActivityName.",
+	"version": "1.9.0",
+	"releasenote": "Social SDK on iOS, sign in only when the player asks (authorize, signOut, authorized, AuthorizationRequired), status display type and clickable URLs on the Social SDK, and a platform choice in prepare_social_sdk.py.",
 	"contributors": [
 		"MAJigsaw77"
 	],
