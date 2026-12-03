@@ -105,6 +105,86 @@ class DiscordPresence
 		return this;
 	}
 
+	public function setLargeImage(key:String, ?text:String, ?url:String):DiscordPresence
+	{
+		largeImageKey = DiscordAssets.resolve(key);
+		largeImageText = text;
+		largeImageUrl = url;
+		return this;
+	}
+
+	public function setSmallImage(key:String, ?text:String, ?url:String):DiscordPresence
+	{
+		smallImageKey = DiscordAssets.resolve(key);
+		smallImageText = text;
+		smallImageUrl = url;
+		return this;
+	}
+
+	public function clearButtons():DiscordPresence
+	{
+		button1Label = button1Url = button2Label = button2Url = null;
+		return this;
+	}
+
+	public function clearParty():DiscordPresence
+	{
+		partyId = null;
+		partySize = partyMax = partyPrivacy = 0;
+		return this;
+	}
+
+	public function clearTimestamps():DiscordPresence
+	{
+		startTimestamp = endTimestamp = 0;
+		return this;
+	}
+
+	public function limit():DiscordPresence
+	{
+		state = cut(state, 128, 2);
+		details = cut(details, 128, 2);
+		largeImageText = cut(largeImageText, 128, 2);
+		smallImageText = cut(smallImageText, 128, 2);
+		button1Label = cut(button1Label, 32, 1);
+		button2Label = cut(button2Label, 32, 1);
+		button1Url = cut(button1Url, 512, 0);
+		button2Url = cut(button2Url, 512, 0);
+		stateUrl = cut(stateUrl, 256, 0);
+		detailsUrl = cut(detailsUrl, 256, 0);
+		largeImageUrl = cut(largeImageUrl, 256, 0);
+		smallImageUrl = cut(smallImageUrl, 256, 0);
+		if (button1Url == null || button1Url.length == 0)
+			button1Label = null;
+		if (button2Url == null || button2Url.length == 0)
+			button2Label = null;
+		return this;
+	}
+
+	public function equals(other:Null<DiscordPresence>):Bool
+	{
+		if (other == null)
+			return false;
+		for (field in Reflect.fields(this))
+		{
+			if (Reflect.field(this, field) != Reflect.field(other, field))
+				return false;
+		}
+		return true;
+	}
+
+	static function cut(value:Null<String>, max:Int, min:Int):Null<String>
+	{
+		if (value == null)
+			return null;
+		var text:String = value;
+		if (text.length > max)
+			text = text.substr(0, max - 1) + '…';
+		while (text.length > 0 && text.length < min)
+			text += ' ';
+		return text;
+	}
+
 	public function copy():DiscordPresence
 	{
 		var presence:DiscordPresence = new DiscordPresence();
@@ -134,6 +214,20 @@ class DiscordEvents
 
 	public static var storagePath(default, set):Null<String> = null;
 
+	public static var skipDuplicates:Bool = true;
+
+	public static var minUpdateInterval:Float = 0;
+
+	public static var status(default, null):String = 'offline';
+
+	public static var lastError(default, null):Null<String> = null;
+
+	public static var lastPresence(default, null):Null<DiscordPresence> = null;
+
+	static var pendingPresence:Null<DiscordPresence> = null;
+
+	static var lastUpdateTime:Float = -1;
+
 	public static function init(applicationId:String, autoRegister:Bool = false, ?steamId:String):Bool
 	{
 		if (!Discord.IsSupported() || applicationId == null || applicationId.length == 0)
@@ -157,6 +251,11 @@ class DiscordEvents
 
 		DiscordQueue.Initialize(utf8(applicationId), autoRegister, utf8(steamId));
 		initialized = true;
+		status = 'connecting';
+		lastError = null;
+		lastPresence = null;
+		pendingPresence = null;
+		lastUpdateTime = -1;
 		return true;
 	}
 
@@ -167,12 +266,22 @@ class DiscordEvents
 
 		DiscordQueue.Shutdown();
 		initialized = false;
+		status = 'offline';
+		lastPresence = null;
+		pendingPresence = null;
 	}
 
 	public static function update():Void
 	{
-		if (initialized)
-			DiscordQueue.Update();
+		if (!initialized)
+			return;
+		DiscordQueue.Update();
+		if (pendingPresence != null && haxe.Timer.stamp() - lastUpdateTime >= minUpdateInterval)
+		{
+			var presence:DiscordPresence = pendingPresence;
+			pendingPresence = null;
+			send(presence);
+		}
 	}
 
 	public static function poll():Null<DiscordEvent>
@@ -180,7 +289,7 @@ class DiscordEvents
 		if (!initialized)
 			return null;
 
-		return switch (DiscordQueue.Next())
+		var event:Null<DiscordEvent> = switch (DiscordQueue.Next())
 		{
 			case 1: Ready(readUser());
 			case 2: Disconnected(DiscordQueue.ErrorCode(), field(0));
@@ -190,6 +299,31 @@ class DiscordEvents
 			case 6: JoinRequest(readUser());
 			case 7: AuthorizationRequired;
 			default: null;
+		}
+		if (event != null)
+			track(event);
+		return event;
+	}
+
+	static function track(event:DiscordEvent):Void
+	{
+		switch (event)
+		{
+			case Ready(_):
+				status = 'ready';
+				lastError = null;
+				if (lastPresence != null && pendingPresence == null)
+					pendingPresence = lastPresence;
+				lastPresence = null;
+			case Disconnected(code, message):
+				status = 'disconnected';
+				lastError = message != null && message.length > 0 ? '$code: $message' : null;
+			case Errored(code, message):
+				status = 'error';
+				lastError = '$code: $message';
+			case AuthorizationRequired:
+				status = 'signInRequired';
+			default:
 		}
 	}
 
@@ -210,6 +344,32 @@ class DiscordEvents
 	{
 		if (!initialized || presence == null)
 			return;
+
+		var limited:DiscordPresence = presence.copy().limit();
+		if (skipDuplicates && limited.equals(pendingPresence ?? lastPresence))
+			return;
+		if (minUpdateInterval > 0 && lastUpdateTime >= 0 && haxe.Timer.stamp() - lastUpdateTime < minUpdateInterval)
+		{
+			pendingPresence = limited;
+			return;
+		}
+		pendingPresence = null;
+		send(limited);
+	}
+
+	public static function flush():Void
+	{
+		if (!initialized || pendingPresence == null)
+			return;
+		var presence:DiscordPresence = pendingPresence;
+		pendingPresence = null;
+		send(presence);
+	}
+
+	static function send(presence:DiscordPresence):Void
+	{
+		lastPresence = presence;
+		lastUpdateTime = haxe.Timer.stamp();
 
 		DiscordQueue.UpdatePresenceEx(presence.type, utf8(presence.state), utf8(presence.details), presence.startTimestamp, presence.endTimestamp,
 			utf8(presence.largeImageKey), utf8(presence.largeImageText), utf8(presence.smallImageKey), utf8(presence.smallImageText),
@@ -237,6 +397,8 @@ class DiscordEvents
 
 	public static function clearPresence():Void
 	{
+		lastPresence = null;
+		pendingPresence = null;
 		if (initialized)
 			Discord.ClearPresence();
 	}

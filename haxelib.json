@@ -11,8 +11,8 @@
 		"ios"
 	],
 	"description": "Haxe/hxcpp @:native bindings for Discord RPC.",
-	"version": "1.9.0",
-	"releasenote": "Social SDK on iOS, sign in only when the player asks (authorize, signOut, authorized, AuthorizationRequired), status display type and clickable URLs on the Social SDK, and a platform choice in prepare_social_sdk.py.",
+	"version": "1.10.0",
+	"releasenote": "DiscordAssets to turn names into valid asset keys or URLs, presence image, clear and limit helpers, duplicate skipping and update throttling, status and lastError, and the last presence sent again after reconnecting.",
 	"contributors": [
 		"MAJigsaw77"
 	],
