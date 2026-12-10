@@ -185,6 +185,106 @@ class DiscordPresence
 		return text;
 	}
 
+	public function merge(other:Null<DiscordPresence>):DiscordPresence
+	{
+		if (other == null)
+			return this;
+		var blank:DiscordPresence = new DiscordPresence();
+		for (field in Reflect.fields(other))
+		{
+			var value:Dynamic = Reflect.field(other, field);
+			if (value != null && value != Reflect.field(blank, field))
+				Reflect.setField(this, field, value);
+		}
+		return this;
+	}
+
+	public function setTimestamps(start:Float, end:Float = 0):DiscordPresence
+	{
+		startTimestamp = start;
+		endTimestamp = end;
+		return this;
+	}
+
+	public function fill(values:Map<String, String>):DiscordPresence
+	{
+		state = format(state, values);
+		details = format(details, values);
+		largeImageText = format(largeImageText, values);
+		smallImageText = format(smallImageText, values);
+		button1Label = format(button1Label, values);
+		button2Label = format(button2Label, values);
+		return this;
+	}
+
+	public static function format(template:Null<String>, values:Map<String, String>):Null<String>
+	{
+		if (template == null || template.indexOf('{') < 0)
+			return template;
+		var result:StringBuf = new StringBuf();
+		var i:Int = 0;
+		while (i < template.length)
+		{
+			var open:Int = template.indexOf('{', i);
+			if (open < 0)
+			{
+				result.add(template.substr(i));
+				break;
+			}
+			var close:Int = template.indexOf('}', open);
+			if (close < 0)
+			{
+				result.add(template.substr(i));
+				break;
+			}
+			result.add(template.substring(i, open));
+			var key:String = template.substring(open + 1, close);
+			result.add(values.exists(key) ? values.get(key) : template.substring(open, close + 1));
+			i = close + 1;
+		}
+		return result.toString();
+	}
+
+	public function toDynamic():Dynamic
+	{
+		var data:Dynamic = {};
+		var blank:DiscordPresence = new DiscordPresence();
+		for (field in Reflect.fields(this))
+		{
+			var value:Dynamic = Reflect.field(this, field);
+			if (value != null && value != Reflect.field(blank, field))
+				Reflect.setField(data, field, value);
+		}
+		return data;
+	}
+
+	public static function fromDynamic(data:Dynamic):DiscordPresence
+	{
+		var presence:DiscordPresence = new DiscordPresence();
+		if (data == null)
+			return presence;
+		for (field in Reflect.fields(presence))
+		{
+			if (!Reflect.hasField(data, field))
+				continue;
+			var value:Dynamic = Reflect.field(data, field);
+			var current:Dynamic = Reflect.field(presence, field);
+			if (value == null)
+				continue;
+			if (Std.isOfType(current, Bool) || field == 'instance')
+				Reflect.setField(presence, field, value == true);
+			else if (field == 'startTimestamp' || field == 'endTimestamp')
+				Reflect.setField(presence, field, Std.parseFloat(Std.string(value)));
+			else if (Std.isOfType(current, Int) && !Std.isOfType(value, String))
+				Reflect.setField(presence, field, Std.int(value));
+			else if (Std.isOfType(current, Int))
+				Reflect.setField(presence, field, Std.parseInt(value) ?? 0);
+			else
+				Reflect.setField(presence, field, Std.string(value));
+		}
+		return presence;
+	}
+
 	public function copy():DiscordPresence
 	{
 		var presence:DiscordPresence = new DiscordPresence();
@@ -228,6 +328,24 @@ class DiscordEvents
 
 	static var lastUpdateTime:Float = -1;
 
+	public static var rateLimit(default, null):DiscordRateLimit = new DiscordRateLimit(5, 20);
+
+	public static var respectRateLimit:Bool = true;
+
+	public static var pending(get, never):Bool;
+
+	static function get_pending():Bool
+	{
+		return pendingPresence != null;
+	}
+
+	static function allowed(now:Float):Bool
+	{
+		if (minUpdateInterval > 0 && lastUpdateTime >= 0 && now - lastUpdateTime < minUpdateInterval)
+			return false;
+		return !respectRateLimit || rateLimit.canSend(now);
+	}
+
 	public static function init(applicationId:String, autoRegister:Bool = false, ?steamId:String):Bool
 	{
 		if (!Discord.IsSupported() || applicationId == null || applicationId.length == 0)
@@ -256,6 +374,7 @@ class DiscordEvents
 		lastPresence = null;
 		pendingPresence = null;
 		lastUpdateTime = -1;
+		rateLimit.reset();
 		return true;
 	}
 
@@ -276,7 +395,7 @@ class DiscordEvents
 		if (!initialized)
 			return;
 		DiscordQueue.Update();
-		if (pendingPresence != null && haxe.Timer.stamp() - lastUpdateTime >= minUpdateInterval)
+		if (pendingPresence != null && allowed(haxe.Timer.stamp()))
 		{
 			var presence:DiscordPresence = pendingPresence;
 			pendingPresence = null;
@@ -348,7 +467,7 @@ class DiscordEvents
 		var limited:DiscordPresence = presence.copy().limit();
 		if (skipDuplicates && limited.equals(pendingPresence ?? lastPresence))
 			return;
-		if (minUpdateInterval > 0 && lastUpdateTime >= 0 && haxe.Timer.stamp() - lastUpdateTime < minUpdateInterval)
+		if (!allowed(haxe.Timer.stamp()))
 		{
 			pendingPresence = limited;
 			return;
@@ -370,6 +489,7 @@ class DiscordEvents
 	{
 		lastPresence = presence;
 		lastUpdateTime = haxe.Timer.stamp();
+		rateLimit.record(lastUpdateTime);
 
 		DiscordQueue.UpdatePresenceEx(presence.type, utf8(presence.state), utf8(presence.details), presence.startTimestamp, presence.endTimestamp,
 			utf8(presence.largeImageKey), utf8(presence.largeImageText), utf8(presence.smallImageKey), utf8(presence.smallImageText),
