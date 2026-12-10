@@ -72,6 +72,17 @@ The player is never sent to Discord on their own. When there is no saved sign in
 
 `DiscordEvents.updatePresence` skips a presence equal to the last one (`skipDuplicates`), and with `minUpdateInterval` in seconds it keeps only the newest presence until the interval passes, sending it on `update()` or `flush()`. `DiscordEvents.status` is `offline`, `connecting`, `ready`, `disconnected`, `error` or `signInRequired`, `lastError` keeps the last error, and the last presence is sent again when the connection comes back.
 
+Discord accepts about 5 presence updates every 20 seconds. `DiscordEvents.rateLimit` tracks that window (`respectRateLimit`, on by default), so extra updates wait as the newest pending presence instead of being dropped by Discord, and `DiscordEvents.pending` tells if one is waiting.
+
+`merge(other)` copies the fields another presence sets, `setTimestamps(start, end)` sets both times, and `fill(values)` replaces `{name}` placeholders in the texts (`DiscordPresence.format(template, values)` does it for one string). `toDynamic()` and `DiscordPresence.fromDynamic(data)` turn a presence into plain data and back, for saving or for mods.
+
+`DiscordPresenceStack` keeps a base presence plus named layers with priorities (`push("pause", presence, 10)`, `pop("pause")`); each layer only changes the fields it sets, and the result is sent when the stack changes. `DiscordRotator` cycles through lines every `interval` seconds:
+
+```haxe
+var rotator = new DiscordRotator(16).addLine("Score: 12000").addLine("Accuracy: 98%");
+if (rotator.update(elapsed)) DiscordEvents.updatePresence(rotator.apply(base));
+```
+
 ### Usage Example
 
 Check out the [Sample Folder](sample/) for an example on how to use this library.
