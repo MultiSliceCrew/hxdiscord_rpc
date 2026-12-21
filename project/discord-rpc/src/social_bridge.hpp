@@ -67,5 +67,6 @@ namespace hxdiscord_social
 	void Authorize();
 	void SignOut();
 	bool Authorized();
+	std::string CurrentAccessToken();
 	void SetAutoAuthorize(bool enabled);
 }

@@ -248,6 +248,14 @@ const char *DiscordQueue_ConnectedAvatar(void)
 	return give(connectedUser.avatar);
 }
 
+const char *DiscordQueue_AccessToken(void)
+{
+	std::lock_guard<std::mutex> guard(queueMutex);
+	char buffer[512];
+	Discord_AccessToken(buffer, sizeof(buffer));
+	return give(std::string(buffer));
+}
+
 bool DiscordQueue_HasUser(void)
 {
 	std::lock_guard<std::mutex> guard(queueMutex);

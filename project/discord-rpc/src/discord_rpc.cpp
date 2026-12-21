@@ -598,6 +598,13 @@ bool Discord_IsAuthorized(void)
 	return true;
 }
 
+int Discord_AccessToken(char *buffer, int size)
+{
+	if (buffer != nullptr && size > 0)
+		buffer[0] = '\0';
+	return 0;
+}
+
 void Discord_Authorize(void) {}
 
 void Discord_SignOut(void) {}

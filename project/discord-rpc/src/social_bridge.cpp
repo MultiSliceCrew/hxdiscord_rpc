@@ -80,6 +80,7 @@ namespace
 
 	uint64_t ApplicationId = 0;
 	std::string StoragePath;
+	std::string AccessToken;
 	bool Authorizing = false;
 	bool AuthorizeDenied = false;
 	bool AutoAuthorize = false;
@@ -298,6 +299,7 @@ namespace
 			}
 
 			DeleteRefreshToken();
+			AccessToken.clear();
 			Authenticated = false;
 			Report(hxdiscord_social::Event::Errored, static_cast<int>(result.ErrorCode()), result.Error());
 			AskedForAuthorization = false;
@@ -309,6 +311,7 @@ namespace
 		Authenticated = true;
 		AskedForAuthorization = false;
 		SaveRefreshToken(refreshToken);
+		AccessToken = accessToken;
 
 		Client->UpdateToken(tokenType, accessToken, [](discordpp::ClientResult updated) {
 			std::lock_guard<std::recursive_mutex> guard(Lock);
@@ -372,7 +375,7 @@ namespace
 
 		discordpp::AuthorizationArgs args{};
 		args.SetClientId(ApplicationId);
-		args.SetScopes(discordpp::Client::GetDefaultPresenceScopes());
+		args.SetScopes(discordpp::Client::GetDefaultPresenceScopes() + " identify");
 		args.SetCodeChallenge(verifier.Challenge());
 
 		Client->Authorize(args, [verifier](discordpp::ClientResult result, std::string code, std::string redirectUri) {
@@ -716,6 +719,7 @@ namespace hxdiscord_social
 		std::lock_guard<std::recursive_mutex> guard(Lock);
 
 		DeleteRefreshToken();
+		AccessToken.clear();
 		Authenticated = false;
 		AskedForAuthorization = true;
 		RefreshPending = false;
@@ -733,6 +737,12 @@ namespace hxdiscord_social
 	{
 		std::lock_guard<std::recursive_mutex> guard(Lock);
 		return Authenticated;
+	}
+
+	std::string CurrentAccessToken()
+	{
+		std::lock_guard<std::recursive_mutex> guard(Lock);
+		return Authenticated ? AccessToken : std::string();
 	}
 
 	void SetAutoAuthorize(bool enabled)

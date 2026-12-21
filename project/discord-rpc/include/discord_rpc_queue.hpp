@@ -40,6 +40,7 @@ const char *DiscordQueue_ConnectedUsername(void);
 const char *DiscordQueue_ConnectedGlobalName(void);
 const char *DiscordQueue_ConnectedAvatar(void);
 bool DiscordQueue_HasUser(void);
+const char *DiscordQueue_AccessToken(void);
 void DiscordQueue_UpdatePresence(int type, const char *state, const char *details, double startTimestamp, double endTimestamp, const char *largeImageKey,
 	const char *largeImageText, const char *smallImageKey, const char *smallImageText, const char *partyId, int partySize, int partyMax, int partyPrivacy,
 	const char *button1Label, const char *button1Url, const char *button2Label, const char *button2Url, const char *matchSecret, const char *joinSecret,

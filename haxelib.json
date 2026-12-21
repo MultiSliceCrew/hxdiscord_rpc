@@ -11,7 +11,7 @@
 		"ios"
 	],
 	"description": "Haxe/hxcpp @:native bindings for Discord RPC.",
-	"version": "1.11.0",
+	"version": "1.12.0",
 	"releasenote": "Rate limit that keeps the newest presence, presence merge, placeholders and plain data, DiscordPresenceStack for layered presences and DiscordRotator for cycling lines.",
 	"contributors": [
 		"MAJigsaw77"

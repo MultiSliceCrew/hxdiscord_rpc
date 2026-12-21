@@ -205,6 +205,17 @@ bool Discord_IsAuthorized(void)
 	return hxdiscord_social::Authorized();
 }
 
+int Discord_AccessToken(char *buffer, int size)
+{
+	const std::string token = hxdiscord_social::CurrentAccessToken();
+	if (buffer == nullptr || size <= 0)
+		return static_cast<int>(token.size());
+	const int count = static_cast<int>(token.size()) < size - 1 ? static_cast<int>(token.size()) : size - 1;
+	token.copy(buffer, static_cast<size_t>(count));
+	buffer[count] = '\0';
+	return count;
+}
+
 void Discord_Authorize(void)
 {
 	hxdiscord_social::Authorize();

@@ -310,6 +310,11 @@ class DiscordEvents
 
 	public static var authorized(get, never):Bool;
 
+	/**
+	 * The OAuth access token of the signed in account, or an empty string. Social SDK builds only.
+	 */
+	public static var accessToken(get, never):String;
+
 	public static var autoAuthorize(default, set):Bool = false;
 
 	public static var storagePath(default, set):Null<String> = null;
@@ -571,6 +576,13 @@ class DiscordEvents
 	static function get_socialSdk():Bool
 	{
 		return DiscordQueue.UsesSocialSdk();
+	}
+
+	static function get_accessToken():String
+	{
+		if (!initialized || !socialSdk)
+			return '';
+		return untyped __cpp__('::String::create(DiscordQueue_AccessToken())');
 	}
 
 	static function get_authorized():Bool

@@ -106,6 +106,7 @@ void Discord_Respond(const char *userid, DiscordActivityJoinRequestReply reply);
 void Discord_UpdateHandlers(DiscordEventHandlers *handlers);
 bool Discord_UsesSocialSdk(void);
 bool Discord_IsAuthorized(void);
+int Discord_AccessToken(char *buffer, int size);
 void Discord_Authorize(void);
 void Discord_SignOut(void);
 void Discord_SetAutoAuthorize(bool enabled);
