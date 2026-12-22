@@ -318,6 +318,35 @@ void DiscordQueue_SetActivityName(const char *name)
 	Discord_SetActivityName(nullIfEmpty(name));
 }
 
+bool DiscordQueue_IsRunning(void)
+{
+	return Discord_IsRunning();
+}
+
+void DiscordQueue_Reconnect(void)
+{
+	Discord_Reconnect();
+}
+
+bool DiscordQueue_PresenceAccepted(void)
+{
+	return Discord_PresenceAccepted();
+}
+
+const char *DiscordQueue_Environment(void)
+{
+	std::lock_guard<std::mutex> guard(queueMutex);
+	char buffer[64];
+	Discord_Environment(buffer, sizeof(buffer));
+	return give(std::string(buffer));
+}
+
+int DiscordQueue_ConnectedPremiumType(void)
+{
+	std::lock_guard<std::mutex> guard(queueMutex);
+	return connectedUser.premiumType;
+}
+
 bool DiscordQueue_UsesSocialSdk(void)
 {
 	return Discord_UsesSocialSdk();

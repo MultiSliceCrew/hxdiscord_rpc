@@ -66,6 +66,10 @@ python3 tools/prepare_social_sdk.py DiscordSocialSdk.zip discord-social-sdk --ap
 
 The player is never sent to Discord on their own. When there is no saved sign in, `AuthorizationRequired` arrives and the game shows a button that calls `DiscordEvents.authorize()`. After that the refresh token is saved and every launch connects by itself. `DiscordEvents.signOut()` forgets it, `DiscordEvents.authorized` tells if the player is signed in, `DiscordEvents.socialSdk` tells which backend is in use, and `DiscordEvents.autoAuthorize = true` restores the old behaviour of opening the sign in at start.
 
+### Connection
+
+`DiscordEvents.running` tells if a Discord app is open, even before connecting. On Linux it is found in the normal place and in the Flatpak and Snap packages of Discord, Discord PTB, Discord Canary and Vesktop. When Discord opens after the game, the library notices it within a few seconds, and `DiscordEvents.reconnect()` tries right away. `DiscordEvents.presenceAccepted` is true once Discord confirms the last presence, `DiscordEvents.environment` says which Discord app is connected, and `DiscordEvents.avatarUrl(user, size)` gives the profile picture of a user.
+
 ### Presence helpers
 
 `setLargeImage(key, text, url)` and `setSmallImage(key, text, url)` accept an uploaded asset key or an `https` link; names are turned into valid asset keys by `DiscordAssets.resolve`, and `DiscordAssets.alias(name, keyOrUrl)` maps your own names to them. `limit()` cuts every field to Discord's length limits and runs on every update. `clearButtons()`, `clearParty()` and `clearTimestamps()` reset parts of a presence.

@@ -51,6 +51,11 @@ void DiscordQueue_UpdatePresenceEx(int type, const char *state, const char *deta
 	const char *spectateSecret, bool instance, int statusDisplayType, const char *stateUrl, const char *detailsUrl, const char *largeImageUrl,
 	const char *smallImageUrl);
 void DiscordQueue_SetActivityName(const char *name);
+bool DiscordQueue_IsRunning(void);
+void DiscordQueue_Reconnect(void);
+bool DiscordQueue_PresenceAccepted(void);
+const char *DiscordQueue_Environment(void);
+int DiscordQueue_ConnectedPremiumType(void);
 bool DiscordQueue_UsesSocialSdk(void);
 bool DiscordQueue_IsAuthorized(void);
 void DiscordQueue_Authorize(void);

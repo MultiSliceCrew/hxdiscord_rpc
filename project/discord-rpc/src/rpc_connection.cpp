@@ -64,10 +64,15 @@ void RpcConnection::Close()
 	connection->Close();
 
 	state = State::Disconnected;
+	readBytes = 0;
+	skipBytes = 0;
 }
 
 bool RpcConnection::Write(const void *data, size_t length)
 {
+	if (length > sizeof(sendFrame.message))
+		return true;
+
 	sendFrame.opcode = Opcode::Frame;
 	memcpy(sendFrame.message, data, length);
 	sendFrame.length = (uint32_t)length;
@@ -81,69 +86,102 @@ bool RpcConnection::Write(const void *data, size_t length)
 	return true;
 }
 
+void RpcConnection::Fail(ErrorCode code, const char *message)
+{
+	lastErrorCode = (int)code;
+	StringCopy(lastErrorMessage, message);
+	Close();
+}
+
+bool RpcConnection::ReadFrame()
+{
+	for (;;)
+	{
+		while (skipBytes > 0)
+		{
+			size_t got = connection->ReadSome(readFrame.message, skipBytes < sizeof(readFrame.message) ? skipBytes : sizeof(readFrame.message));
+
+			if (got == 0)
+				return false;
+
+			skipBytes -= got;
+		}
+
+		size_t wanted = sizeof(MessageFrameHeader);
+
+		if (readBytes >= wanted)
+		{
+			if (readFrame.length >= sizeof(readFrame.message))
+			{
+				skipBytes = readFrame.length;
+				readBytes = 0;
+				continue;
+			}
+
+			wanted += readFrame.length;
+		}
+
+		if (readBytes >= sizeof(MessageFrameHeader) && readBytes == wanted)
+		{
+			readFrame.message[readFrame.length] = 0;
+			readBytes = 0;
+			return true;
+		}
+
+		size_t got = connection->ReadSome((char *)&readFrame + readBytes, wanted - readBytes);
+
+		if (got == 0)
+			return false;
+
+		readBytes += got;
+	}
+}
+
 bool RpcConnection::Read(JsonDocument &message)
 {
 	if (state != State::Connected && state != State::SentHandshake)
 		return false;
 
-	MessageFrame readFrame;
-
 	for (;;)
 	{
-		bool didRead = connection->Read(&readFrame, sizeof(MessageFrameHeader));
-
-		if (!didRead)
+		if (!ReadFrame())
 		{
 			if (!connection->isOpen)
-			{
-				lastErrorCode = (int)ErrorCode::PipeClosed;
-				StringCopy(lastErrorMessage, "Pipe closed");
-				Close();
-			}
+				Fail(ErrorCode::PipeClosed, "Pipe closed");
 
 			return false;
-		}
-
-		if (readFrame.length > 0)
-		{
-			didRead = connection->Read(readFrame.message, readFrame.length);
-
-			if (!didRead)
-			{
-				lastErrorCode = (int)ErrorCode::ReadCorrupt;
-				StringCopy(lastErrorMessage, "Partial data in frame");
-				Close();
-				return false;
-			}
-
-			readFrame.message[readFrame.length] = 0;
 		}
 
 		switch (readFrame.opcode)
 		{
 		case Opcode::Close:
 			message.ParseInsitu(readFrame.message);
-			lastErrorCode = GetIntMember(&message, "code");
-			StringCopy(lastErrorMessage, GetStrMember(&message, "message", ""));
-			Close();
+
+			if (message.HasParseError() || !message.IsObject())
+				Fail(ErrorCode::PipeClosed, "Closed by Discord");
+			else
+				Fail((ErrorCode)GetIntMember(&message, "code"), GetStrMember(&message, "message", ""));
+
 			return false;
 		case Opcode::Frame:
 			message.ParseInsitu(readFrame.message);
+
+			if (message.HasParseError() || !message.IsObject())
+				break;
+
 			return true;
 		case Opcode::Ping:
 			readFrame.opcode = Opcode::Pong;
 
 			if (!connection->Write(&readFrame, sizeof(MessageFrameHeader) + readFrame.length))
-				Close();
+				Fail(ErrorCode::PipeClosed, "Pipe closed");
 
 			break;
 		case Opcode::Pong:
 			break;
 		case Opcode::Handshake:
 		default:
-			lastErrorCode = (int)ErrorCode::ReadCorrupt;
-			StringCopy(lastErrorMessage, "Bad ipc frame");
-			Close();
+			Fail(ErrorCode::ReadCorrupt, "Bad ipc frame");
 			return false;
 		}
 	}

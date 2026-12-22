@@ -49,6 +49,10 @@ struct RpcConnection
 	char lastErrorMessage[256]{};
 	RpcConnection::MessageFrame sendFrame;
 
+	RpcConnection::MessageFrame readFrame;
+	size_t readBytes{0};
+	size_t skipBytes{0};
+
 	static RpcConnection *Create(const char *applicationId);
 	static void Destroy(RpcConnection *&);
 
@@ -61,4 +65,8 @@ struct RpcConnection
 	void Close();
 	bool Write(const void *data, size_t length);
 	bool Read(JsonDocument &message);
+
+private:
+	bool ReadFrame();
+	void Fail(ErrorCode code, const char *message);
 };

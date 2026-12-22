@@ -70,6 +70,9 @@ bool BaseConnection::Close()
 {
 	auto self = reinterpret_cast<BaseConnectionWin *>(this);
 
+	if (self->pipe == INVALID_HANDLE_VALUE)
+		return false;
+
 	CloseHandle(self->pipe);
 
 	self->pipe = INVALID_HANDLE_VALUE;
@@ -80,43 +83,72 @@ bool BaseConnection::Close()
 
 bool BaseConnection::Write(const void *data, size_t length)
 {
-	if (length == 0)
-		return true;
-
 	auto self = reinterpret_cast<BaseConnectionWin *>(this);
 
 	if (!self || self->pipe == INVALID_HANDLE_VALUE)
 		return false;
 
-	const DWORD bytesLength = (DWORD)length;
-	DWORD bytesWritten = 0;
-	return WriteFile(self->pipe, data, bytesLength, &bytesWritten, nullptr) == TRUE && bytesWritten == bytesLength;
+	const char *bytes = (const char *)data;
+	size_t sent = 0;
+
+	while (sent < length)
+	{
+		DWORD part = 0;
+
+		if (WriteFile(self->pipe, bytes + sent, (DWORD)(length - sent), &part, nullptr) != TRUE || part == 0)
+		{
+			Close();
+			return false;
+		}
+
+		sent += part;
+	}
+
+	return true;
 }
 
-bool BaseConnection::Read(void *data, size_t length)
+size_t BaseConnection::ReadSome(void *data, size_t length)
 {
 	auto self = reinterpret_cast<BaseConnectionWin *>(this);
 
-	if (!self || self->pipe == INVALID_HANDLE_VALUE)
-		return false;
+	if (!self || self->pipe == INVALID_HANDLE_VALUE || length == 0)
+		return 0;
 
-	DWORD bytesAvailable = 0;
+	DWORD available = 0;
 
-	if (PeekNamedPipe(self->pipe, nullptr, 0, nullptr, &bytesAvailable, nullptr))
+	if (!PeekNamedPipe(self->pipe, nullptr, 0, nullptr, &available, nullptr))
 	{
-		if (bytesAvailable >= length)
-		{
-			DWORD bytesToRead = (DWORD)length;
-			DWORD bytesRead = 0;
-
-			if (ReadFile(self->pipe, data, bytesToRead, &bytesRead, nullptr) == TRUE)
-				return true;
-			else
-				Close();
-		}
-	}
-	else
 		Close();
+		return 0;
+	}
+
+	if (available == 0)
+		return 0;
+
+	DWORD wanted = available < length ? available : (DWORD)length;
+	DWORD got = 0;
+
+	if (ReadFile(self->pipe, data, wanted, &got, nullptr) != TRUE)
+	{
+		Close();
+		return 0;
+	}
+
+	return got;
+}
+
+bool BaseConnection::Available()
+{
+	wchar_t pipeName[]{L"\\\\?\\pipe\\discord-ipc-0"};
+	const size_t pipeDigit = sizeof(pipeName) / sizeof(wchar_t) - 2;
+
+	for (wchar_t digit = L'0'; digit <= L'9'; digit++)
+	{
+		pipeName[pipeDigit] = digit;
+
+		if (WaitNamedPipeW(pipeName, 1) || GetLastError() == ERROR_SEM_TIMEOUT)
+			return true;
+	}
 
 	return false;
 }

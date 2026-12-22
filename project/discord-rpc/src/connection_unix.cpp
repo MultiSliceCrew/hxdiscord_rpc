@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -22,21 +23,90 @@ struct BaseConnectionUnix : public BaseConnection
 };
 
 static BaseConnectionUnix Connection;
-static sockaddr_un PipeAddr{};
 
-static const char *GetTempPath()
+static void AddUnique(std::vector<std::string> &paths, const std::string &path)
 {
-	const char *temp = getenv("XDG_RUNTIME_DIR");
-	temp = temp ? temp : getenv("TMPDIR");
-	temp = temp ? temp : getenv("TMP");
-	temp = temp ? temp : getenv("TEMP");
-	temp = temp ? temp : "/tmp";
-	return temp;
+	if (path.empty())
+		return;
+
+	for (const auto &known : paths)
+		if (known == path)
+			return;
+
+	paths.push_back(path);
+}
+
+static std::vector<std::string> GetSocketFolders()
+{
+	std::vector<std::string> roots;
+
+	for (const char *name : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"})
+	{
+		const char *value = getenv(name);
+
+		if (value && value[0])
+		{
+			std::string path = value;
+
+			while (path.size() > 1 && path.back() == '/')
+				path.pop_back();
+
+			AddUnique(roots, path);
+		}
+	}
+
+	AddUnique(roots, "/run/user/" + std::to_string(getuid()));
+	AddUnique(roots, "/tmp");
+
+	std::vector<std::string> folders;
+
+	for (const auto &root : roots)
+	{
+		AddUnique(folders, root);
+#ifndef __APPLE__
+		for (const char *package : {"app/com.discordapp.Discord",
+					    "app/com.discordapp.DiscordCanary",
+					    "app/com.discordapp.DiscordPTB",
+					    "app/dev.vencord.Vesktop",
+					    ".flatpak/com.discordapp.Discord/xdg-run",
+					    ".flatpak/dev.vencord.Vesktop/xdg-run",
+					    "snap.discord",
+					    "snap.discord-canary",
+					    "snap.discord-ptb"})
+			AddUnique(folders, root + "/" + package);
+#endif
+	}
+
+	return folders;
+}
+
+static bool FillAddress(sockaddr_un &address, const std::string &folder, int number)
+{
+	address.sun_family = AF_UNIX;
+
+	int length = snprintf(address.sun_path, sizeof(address.sun_path), "%s/discord-ipc-%d", folder.c_str(), number);
+
+	return length > 0 && (size_t)length < sizeof(address.sun_path);
+}
+
+bool BaseConnection::Available()
+{
+	for (const auto &folder : GetSocketFolders())
+	{
+		for (int number = 0; number < 10; ++number)
+		{
+			sockaddr_un address{};
+
+			if (FillAddress(address, folder, number) && access(address.sun_path, R_OK | W_OK) == 0)
+				return true;
+		}
+	}
+
+	return false;
 }
 
 BaseConnection *BaseConnection::Create()
 {
-	PipeAddr.sun_family = AF_UNIX;
 	return &Connection;
 }
 
@@ -47,55 +117,59 @@ void BaseConnection::Destroy(BaseConnection *&c)
 	c = nullptr;
 }
 
-bool BaseConnection::Open()
+static int CreateSocket()
 {
-	const char *tempPath = GetTempPath();
-
-	if (!tempPath)
-		return false;
-
-	auto self = reinterpret_cast<BaseConnectionUnix *>(this);
-
 #ifdef SOCK_CLOEXEC
-	self->sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 #else
-	self->sock = socket(AF_UNIX, SOCK_STREAM, 0);
+	int sock = socket(AF_UNIX, SOCK_STREAM, 0);
 #endif
 
-	if (self->sock == -1)
-		return false;
+	if (sock == -1)
+		return -1;
 
 #ifndef SOCK_CLOEXEC
-	fcntl(self->sock, F_SETFD, FD_CLOEXEC);
+	fcntl(sock, F_SETFD, FD_CLOEXEC);
 #endif
 
-	fcntl(self->sock, F_SETFL, O_NONBLOCK);
+	fcntl(sock, F_SETFL, O_NONBLOCK);
 
 #ifdef SO_NOSIGPIPE
 	int optval = 1;
 
-	setsockopt(self->sock, SOL_SOCKET, SO_NOSIGPIPE, &optval, sizeof(optval));
+	setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &optval, sizeof(optval));
 #endif
 
-	std::vector<std::string> basePaths = {std::string(tempPath) + "/snap.discord", tempPath};
+	return sock;
+}
 
-	for (const auto &basePath : basePaths)
+bool BaseConnection::Open()
+{
+	auto self = reinterpret_cast<BaseConnectionUnix *>(this);
+
+	for (const auto &folder : GetSocketFolders())
 	{
-		for (int pipeNum = 0; pipeNum < 10; ++pipeNum)
+		for (int number = 0; number < 10; ++number)
 		{
-			snprintf(PipeAddr.sun_path, sizeof(PipeAddr.sun_path), "%s/discord-ipc-%d", basePath.c_str(), pipeNum);
+			sockaddr_un address{};
 
-			int err = connect(self->sock, (const sockaddr *)&PipeAddr, sizeof(PipeAddr));
+			if (!FillAddress(address, folder, number) || access(address.sun_path, F_OK) != 0)
+				continue;
 
-			if (err == 0)
+			self->sock = CreateSocket();
+
+			if (self->sock == -1)
+				return false;
+
+			if (connect(self->sock, (const sockaddr *)&address, sizeof(address)) == 0)
 			{
 				self->isOpen = true;
 				return true;
 			}
+
+			self->Close();
 		}
 	}
-
-	self->Close();
 
 	return false;
 }
@@ -123,39 +197,63 @@ bool BaseConnection::Write(const void *data, size_t length)
 		return false;
 
 #ifdef MSG_NOSIGNAL
-	ssize_t sentBytes = send(self->sock, data, length, MSG_NOSIGNAL);
+	const int flags = MSG_NOSIGNAL;
 #else
-	ssize_t sentBytes = send(self->sock, data, length, 0);
+	const int flags = 0;
 #endif
 
-	if (sentBytes < 0)
-		Close();
+	const char *bytes = (const char *)data;
+	size_t sent = 0;
 
-	return sentBytes == (ssize_t)length;
+	while (sent < length)
+	{
+		ssize_t part = send(self->sock, bytes + sent, length - sent, flags);
+
+		if (part > 0)
+		{
+			sent += (size_t)part;
+			continue;
+		}
+
+		if (part < 0 && errno == EINTR)
+			continue;
+
+		if (part < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+		{
+			pollfd waiting{self->sock, POLLOUT, 0};
+
+			if (poll(&waiting, 1, 1000) > 0)
+				continue;
+		}
+
+		Close();
+		return false;
+	}
+
+	return true;
 }
 
-bool BaseConnection::Read(void *data, size_t length)
+size_t BaseConnection::ReadSome(void *data, size_t length)
 {
 	auto self = reinterpret_cast<BaseConnectionUnix *>(this);
 
-	if (self->sock == -1)
-		return false;
+	if (self->sock == -1 || length == 0)
+		return 0;
 
-#ifdef MSG_NOSIGNAL
-	ssize_t res = recv(self->sock, data, length, MSG_NOSIGNAL);
-#else
-	ssize_t res = recv(self->sock, data, length, 0);
-#endif
-
-	if (res < 0)
+	for (;;)
 	{
-		if (errno == EAGAIN)
-			return false;
+		ssize_t got = recv(self->sock, data, length, 0);
+
+		if (got > 0)
+			return (size_t)got;
+
+		if (got < 0 && errno == EINTR)
+			continue;
+
+		if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return 0;
 
 		Close();
+		return 0;
 	}
-	else if (res == 0)
-		Close();
-
-	return res == (ssize_t)length;
 }

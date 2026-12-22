@@ -57,6 +57,18 @@ extern class DiscordQueue
 	@:native('DiscordQueue_SetActivityName')
 	static function SetActivityName(name:cpp.ConstCharStar):Void;
 
+	@:native('DiscordQueue_IsRunning')
+	static function IsRunning():Bool;
+
+	@:native('DiscordQueue_Reconnect')
+	static function Reconnect():Void;
+
+	@:native('DiscordQueue_PresenceAccepted')
+	static function PresenceAccepted():Bool;
+
+	@:native('DiscordQueue_ConnectedPremiumType')
+	static function ConnectedPremiumType():Int;
+
 	@:native('DiscordQueue_UsesSocialSdk')
 	static function UsesSocialSdk():Bool;
 

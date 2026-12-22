@@ -42,9 +42,14 @@ bool BaseConnection::Write(const void *data, size_t length)
 	return false;
 }
 
-bool BaseConnection::Read(void *data, size_t length)
+size_t BaseConnection::ReadSome(void *data, size_t length)
 {
 	(void)data;
 	(void)length;
+	return 0;
+}
+
+bool BaseConnection::Available()
+{
 	return false;
 }

@@ -195,6 +195,25 @@ void Discord_UpdateHandlers(DiscordEventHandlers *handlers)
 		Handlers = *handlers;
 }
 
+bool Discord_IsRunning(void)
+{
+	return hxdiscord_social::Ready();
+}
+
+void Discord_Reconnect(void) {}
+
+bool Discord_PresenceAccepted(void)
+{
+	return hxdiscord_social::Ready();
+}
+
+int Discord_Environment(char *buffer, int size)
+{
+	if (buffer != nullptr && size > 0)
+		buffer[0] = '\0';
+	return 0;
+}
+
 bool Discord_UsesSocialSdk(void)
 {
 	return true;

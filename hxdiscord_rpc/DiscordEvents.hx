@@ -306,6 +306,12 @@ class DiscordEvents
 
 	public static var user(get, never):Null<DiscordUserData>;
 
+	public static var running(get, never):Bool;
+
+	public static var presenceAccepted(get, never):Bool;
+
+	public static var environment(get, never):String;
+
 	public static var socialSdk(get, never):Bool;
 
 	public static var authorized(get, never):Bool;
@@ -504,6 +510,34 @@ class DiscordEvents
 			utf8(presence.detailsUrl), utf8(presence.largeImageUrl), utf8(presence.smallImageUrl));
 	}
 
+	public static function reconnect():Void
+	{
+		if (initialized)
+			DiscordQueue.Reconnect();
+	}
+
+	public static function avatarUrl(?user:DiscordUserData, size:Int = 128):Null<String>
+	{
+		var target:Null<DiscordUserData> = user ?? DiscordEvents.user;
+		if (target == null || target.userId == null || target.userId.length == 0)
+			return null;
+		if (target.avatar != null && target.avatar.length > 0)
+		{
+			var extension:String = StringTools.startsWith(target.avatar, 'a_') ? 'gif' : 'png';
+			return 'https://cdn.discordapp.com/avatars/${target.userId}/${target.avatar}.$extension?size=$size';
+		}
+		var index:Int = 0;
+		var tag:Null<Int> = Std.parseInt(target.discriminator);
+		if (tag != null && tag > 0)
+			index = tag % 5;
+		else
+		{
+			var id:haxe.Int64 = haxe.Int64.parseString(target.userId);
+			index = haxe.Int64.toInt((id >>> 22) % 6);
+		}
+		return 'https://cdn.discordapp.com/embed/avatars/$index.png';
+	}
+
 	public static function authorize():Void
 	{
 		if (initialized)
@@ -568,6 +602,23 @@ class DiscordEvents
 		return untyped __cpp__('({0}.__s ? {0}.utf8_str() : (const char *)0)', value);
 	}
 
+	static function get_running():Bool
+	{
+		return Discord.IsSupported() && DiscordQueue.IsRunning();
+	}
+
+	static function get_presenceAccepted():Bool
+	{
+		return initialized && DiscordQueue.PresenceAccepted();
+	}
+
+	static function get_environment():String
+	{
+		if (!initialized)
+			return '';
+		return untyped __cpp__('::String::create(DiscordQueue_Environment())');
+	}
+
 	static function get_supported():Bool
 	{
 		return Discord.IsSupported();
@@ -627,7 +678,7 @@ class DiscordEvents
 			globalName: connected(2),
 			discriminator: '0',
 			avatar: connected(3),
-			premiumType: 0,
+			premiumType: DiscordQueue.ConnectedPremiumType(),
 			bot: false
 		};
 	}

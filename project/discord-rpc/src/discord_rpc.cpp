@@ -74,6 +74,15 @@ static Backoff ReconnectTimeMs(500, 60 * 1000);
 static auto NextConnect = std::chrono::system_clock::now();
 static int Pid{0};
 static int Nonce{1};
+static std::atomic_int SentPresence{0};
+static std::atomic_int AcceptedPresence{0};
+static std::atomic_bool ReconnectNow{false};
+static char Environment[32];
+static std::mutex EnvironmentMutex;
+
+static const std::chrono::seconds ProbeInterval{4};
+static auto NextProbe = std::chrono::system_clock::now();
+static bool WasAvailable{false};
 
 #ifndef DISCORD_DISABLE_IO_THREAD
 static void Discord_UpdateConnection(void);
@@ -146,7 +155,30 @@ static void Discord_UpdateConnection(void)
 
 	if (!Connection->IsOpen())
 	{
-		if (std::chrono::system_clock::now() >= NextConnect)
+		const auto now = std::chrono::system_clock::now();
+
+		if (now >= NextProbe && now < NextConnect)
+		{
+			NextProbe = now + ProbeInterval;
+
+			const bool available = BaseConnection::Available();
+
+			if (available && !WasAvailable)
+			{
+				ReconnectTimeMs.reset();
+				NextConnect = now;
+			}
+
+			WasAvailable = available;
+		}
+
+		if (ReconnectNow.exchange(false))
+		{
+			ReconnectTimeMs.reset();
+			NextConnect = now;
+		}
+
+		if (now >= NextConnect || Connection->state == RpcConnection::State::SentHandshake)
 		{
 			NextConnect =
 			    std::chrono::system_clock::now() + std::chrono::duration<int64_t, std::milli>{ReconnectTimeMs.nextDelay()};
@@ -175,6 +207,8 @@ static void Discord_UpdateConnection(void)
 					StringCopy(LastErrorMessage, GetStrMember(data, "message", ""));
 					GotErrorMessage.store(true);
 				}
+				else if (strcmp(GetStrMember(&message, "cmd", ""), "SET_ACTIVITY") == 0)
+					AcceptedPresence.store(atoi(nonce));
 			}
 			else
 			{
@@ -248,13 +282,7 @@ static void Discord_UpdateConnection(void)
 			}
 
 			if (!Connection->Write(local.buffer, local.length))
-			{
-				std::lock_guard<std::mutex> guard(PresenceMutex);
-
-				QueuedPresence.Copy(local);
-
 				UpdatePresence.exchange(true);
-			}
 		}
 
 		while (SendQueue.HavePendingSends())
@@ -357,7 +385,20 @@ void Discord_Initialize(const char *applicationId, DiscordEventHandlers *handler
 
 	Connection->onConnect = [](JsonDocument &readyMessage)
 	{
+		{
+			std::lock_guard<std::mutex> guard(HandlerMutex);
+			Handlers = {};
+		}
+
 		Discord_UpdateHandlers(&QueuedHandlers);
+
+		{
+			std::lock_guard<std::mutex> guard(EnvironmentMutex);
+			auto config = GetObjMember(GetObjMember(&readyMessage, "data"), "config");
+			StringCopyOptional(Environment, GetStrMember(config, "environment"));
+		}
+
+		WasAvailable = true;
 
 		if (QueuedPresence.length > 0)
 		{
@@ -416,6 +457,12 @@ void Discord_Shutdown(void)
 
 	Handlers = {};
 
+	SentPresence.store(0);
+	AcceptedPresence.store(0);
+	WasAvailable = false;
+	NextConnect = std::chrono::system_clock::now();
+	ReconnectTimeMs.reset();
+
 	QueuedPresence.length = 0;
 	UpdatePresence.exchange(false);
 
@@ -433,8 +480,9 @@ void Discord_UpdatePresence(const DiscordRichPresence *presence)
 {
 	{
 		std::lock_guard<std::mutex> guard(PresenceMutex);
-		QueuedPresence.length =
-		    JsonWriteRichPresenceObj(QueuedPresence.buffer, sizeof(QueuedPresence.buffer), Nonce++, Pid, presence);
+		const int nonce = Nonce++;
+		SentPresence.store(nonce);
+		QueuedPresence.length = JsonWriteRichPresenceObj(QueuedPresence.buffer, sizeof(QueuedPresence.buffer), nonce, Pid, presence);
 		UpdatePresence.exchange(true);
 	}
 
@@ -586,6 +634,35 @@ void Discord_UpdateHandlers(DiscordEventHandlers *newHandlers)
 
 		Handlers = {};
 	}
+}
+
+bool Discord_IsRunning(void)
+{
+	return Discord_IsReady() || BaseConnection::Available();
+}
+
+void Discord_Reconnect(void)
+{
+	ReconnectNow.store(true);
+	SignalIOActivity();
+}
+
+bool Discord_PresenceAccepted(void)
+{
+	return SentPresence.load() != 0 && SentPresence.load() == AcceptedPresence.load();
+}
+
+int Discord_Environment(char *buffer, int size)
+{
+	std::lock_guard<std::mutex> guard(EnvironmentMutex);
+	const int length = (int)strlen(Environment);
+	if (buffer != nullptr && size > 0)
+	{
+		const int copied = length < size ? length : size - 1;
+		memcpy(buffer, Environment, copied);
+		buffer[copied] = '\0';
+	}
+	return length;
 }
 
 bool Discord_UsesSocialSdk(void)
