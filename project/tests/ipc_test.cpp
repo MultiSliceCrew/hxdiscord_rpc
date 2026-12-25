@@ -45,6 +45,7 @@ struct FakeDiscord
 	std::atomic_int pongs{0};
 	std::atomic_int presences{0};
 	std::atomic_int handshakes{0};
+	std::atomic_bool refuseId{false};
 	std::mutex lock;
 	std::vector<std::string> received;
 	std::thread thread;
@@ -153,6 +154,11 @@ struct FakeDiscord
 				if (header[0] == 0)
 				{
 					handshakes++;
+					if (refuseId)
+					{
+						sendFrame(2, "{\"code\":4000,\"message\":\"Invalid Client ID\"}");
+						continue;
+					}
 					sendFrame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"READY\",\"data\":{\"v\":1,\"config\":{\"environment\":\"canary\"},\"user\":{\"id\":\"80351110224678912\","
 						"\"username\":\"nelly\",\"global_name\":\"Nelly\",\"discriminator\":\"0\",\"avatar\":\"abc\",\"premium_type\":2}}}", 7);
 				}
@@ -165,6 +171,17 @@ struct FakeDiscord
 						sendFrame(1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":\"ERROR\",\"nonce\":\"" + nonce + "\",\"data\":{\"code\":4000,\"message\":\"child is invalid\"}}");
 					else
 						sendFrame(1, "{\"cmd\":\"SET_ACTIVITY\",\"evt\":null,\"nonce\":\"" + nonce + "\",\"data\":{}}", 11);
+				}
+				else
+				{
+					const size_t at = body.find("\"nonce\":\"") + 9;
+					const std::string nonce = body.substr(at, body.find('"', at) - at);
+					if (body.find("CURRENT_USER_UPDATE") != std::string::npos)
+						sendFrame(1, "{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ERROR\",\"nonce\":\"" + nonce + "\",\"data\":{\"code\":4006,\"message\":\"Not authenticated\"}}");
+					else if (body.find("OPEN_OVERLAY_GUILD_INVITE") != std::string::npos)
+						sendFrame(1, "{\"cmd\":\"OPEN_OVERLAY_GUILD_INVITE\",\"evt\":null,\"nonce\":\"" + nonce + "\",\"data\":{\"code\":\"multislice\",\"list\":[1,2.5,true,null]}}", 13);
+					else if (body.find("GET_GUILDS") != std::string::npos)
+						sendFrame(1, "{\"cmd\":\"GET_GUILDS\",\"evt\":\"ERROR\",\"nonce\":\"" + nonce + "\",\"data\":{\"code\":4006,\"message\":\"Not authenticated\"}}");
 				}
 			}
 			int current = accepted;
@@ -194,11 +211,25 @@ int main()
 	expect(!waitFor([]() { return Discord_IsReady(); }, 700), "stays offline without Discord");
 	expect(!DiscordQueue_IsRunning(), "Discord is not running");
 
-	int events[8] = {0};
+	int events[16] = {0};
+	std::string lastText;
+	std::string lastName;
+	int lastCommand = 0;
+	int lastCode = 0;
 	auto drain = [&]() {
 		for (int type = DiscordQueue_Next(); type != 0; type = DiscordQueue_Next())
+		{
 			events[type]++;
+			if (type == 9 || type == 10)
+			{
+				lastText = DiscordQueue_String(0);
+				lastName = DiscordQueue_String(1);
+				lastCommand = DiscordQueue_CommandId();
+				lastCode = DiscordQueue_ErrorCode();
+			}
+		}
 	};
+	expect(DiscordQueue_SendCommand("GET_GUILDS", "{}", "") == 0, "commands wait for a connection");
 
 	{
 		FakeDiscord discord(root + "/app/com.discordapp.Discord/discord-ipc-0");
@@ -209,6 +240,29 @@ int main()
 		expect(DiscordQueue_ConnectedPremiumType() == 2, "user premium type");
 		expect(std::string(DiscordQueue_Environment()) == "canary", "environment");
 		expect(waitFor([&]() { return discord.has("ACTIVITY_JOIN_REQUEST") && discord.has("\"ACTIVITY_JOIN\"") && discord.has("ACTIVITY_SPECTATE"); }), "subscribes to events");
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(60));
+		DiscordQueue_Update();
+		drain();
+		expect(events[3] == 0, "a refused subscription is not an error of the game");
+
+		const auto asked = std::chrono::steady_clock::now();
+		const int invite = DiscordQueue_SendCommand("OPEN_OVERLAY_GUILD_INVITE", "{\"code\":\"multislice\",\"pid\":1}", "");
+		expect(invite > 0 && waitFor([&]() { drain(); return events[9] == 1; }), "a command gets its answer");
+		expect(std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(300), "the answer doesn't wait for the next idle check");
+		expect(lastCommand == invite && lastCode == 0 && lastText == "{\"code\":\"multislice\",\"list\":[1,2.5,true,null]}", "the answer keeps its data");
+		expect(discord.has("\"args\":{\"code\":\"multislice\",\"pid\":1}"), "the command keeps its arguments");
+		const int guilds = DiscordQueue_SendCommand("GET_GUILDS", "", "");
+		expect(waitFor([&]() { drain(); return events[9] == 2; }) && lastCommand == guilds && lastCode == 4006 && lastText == "Not authenticated", "a refused command says why");
+		expect(events[3] == 0, "a refused command is not an error of the game");
+		expect(DiscordQueue_SendCommand("X", "[1]", "") == 0 && DiscordQueue_SendCommand("X", "{\"a\":", "") == 0 && DiscordQueue_SendCommand("", "{}", "") == 0, "broken arguments are not sent");
+		expect(DiscordQueue_SendCommand("X", ("{\"a\":\"" + std::string(20000, 'x') + "\"}").c_str(), "") == 0, "arguments that are too big are not sent");
+		const int lost = DiscordQueue_SendCommand("SUBSCRIBE", "{}", "ACTIVITY_INVITE");
+		expect(waitFor([&]() { return discord.has("\"evt\":\"ACTIVITY_INVITE\""); }), "a command can carry an event");
+		discord.sendFrame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"ACTIVITY_INVITE\",\"data\":{\"message\":\"oi\"}}");
+		expect(waitFor([&]() { drain(); return events[10] == 1; }) && lastName == "ACTIVITY_INVITE" && lastText == "{\"message\":\"oi\"}", "other events arrive with their data");
+		discord.sendFrame(1, "{\"cmd\":\"DISPATCH\",\"evt\":\"CURRENT_USER_UPDATE\",\"data\":{\"id\":\"80351110224678912\",\"username\":\"nelly\",\"global_name\":\"Nelly 2\",\"premium_type\":0}}");
+		expect(waitFor([&]() { drain(); return events[8] == 1; }) && std::string(DiscordQueue_ConnectedGlobalName()) == "Nelly 2" && DiscordQueue_ConnectedPremiumType() == 0, "a changed name arrives");
 
 		sendPresence("first");
 		expect(waitFor([&]() { return DiscordQueue_PresenceAccepted(); }), "presence is accepted");
@@ -231,6 +285,7 @@ int main()
 		waitFor([&]() { return DiscordQueue_PresenceAccepted(); });
 		discord.drop();
 		expect(waitFor([&]() { drain(); return events[2] >= 1; }), "reports the disconnection");
+		expect(events[9] == 3 && lastCommand == lost && lastCode == -1, "a command without an answer fails when Discord closes");
 		expect(waitFor([&]() { drain(); return discord.handshakes > before && events[1] == 2; }, 8000), "connects again");
 		discord.clear();
 		discord.drop();
@@ -247,6 +302,24 @@ int main()
 	{
 		FakeDiscord discord(root + "/discord-ipc-3");
 		expect(waitFor([&]() { drain(); return events[1] == 1; }, 7000), "finds Discord by itself soon after it opens");
+	}
+	DiscordQueue_Shutdown();
+	{
+		FakeDiscord discord(root + "/discord-ipc-0");
+		discord.refuseId = true;
+		DiscordQueue_Initialize("1", false, "");
+		expect(waitFor([]() { return DiscordQueue_IsRejected(); }), "notices an application id that Discord refuses");
+		const int tries = discord.handshakes;
+		waitFor([]() { return false; }, 2500);
+		expect(discord.handshakes == tries, "doesn't insist with a refused id");
+		discord.refuseId = false;
+		drain();
+		events[1] = 0;
+		DiscordQueue_Reconnect();
+		expect(waitFor([&]() { drain(); return events[1] == 1; }) && !DiscordQueue_IsRejected(), "tries again when asked");
+		discord.drop();
+		waitFor([&]() { drain(); return !Discord_IsReady(); });
+		expect(waitFor([&]() { drain(); return events[1] == 2; }, 8000) && !DiscordQueue_IsRejected(), "a later disconnection is not a refusal");
 	}
 	DiscordQueue_Shutdown();
 	rmdir((root + "/app/com.discordapp.Discord").c_str());

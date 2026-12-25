@@ -11,8 +11,8 @@
 		"ios"
 	],
 	"description": "Haxe/hxcpp @:native bindings for Discord RPC.",
-	"version": "1.13.0",
-	"releasenote": "Finds Discord installed with Flatpak and Snap, reads messages that arrive in pieces, subscribes again after reconnecting, reconnects as soon as Discord opens, presence confirmation and avatar links.",
+	"version": "1.14.0",
+	"releasenote": "Commands with answers, server and friend invites, event subscriptions, player updates, presets from JSON, presence checks, secrets, refused application ids and fixes for thread races.",
 	"contributors": [
 		"MAJigsaw77"
 	],

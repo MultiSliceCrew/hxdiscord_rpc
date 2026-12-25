@@ -6,7 +6,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <mutex>
+#include <set>
+#include <string>
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -18,7 +21,7 @@
 #endif
 
 constexpr size_t MaxMessageSize{16 * 1024};
-constexpr size_t MessageQueueSize{8};
+constexpr size_t MessageQueueSize{16};
 constexpr size_t JoinQueueSize{8};
 
 struct QueuedMessage
@@ -46,6 +49,18 @@ struct User
 	bool bot;
 };
 
+struct Reply
+{
+	int id{0};
+	bool ok{false};
+	int code{0};
+	std::string event;
+	std::string json;
+};
+
+constexpr size_t MaxReplies{128};
+constexpr int InvalidClientId{4000};
+
 static RpcConnection *Connection{nullptr};
 static DiscordEventHandlers QueuedHandlers{};
 static DiscordEventHandlers Handlers{};
@@ -67,13 +82,21 @@ static QueuedMessage QueuedPresence{};
 static MsgQueue<QueuedMessage, MessageQueueSize> SendQueue;
 static MsgQueue<User, JoinQueueSize> JoinAskQueue;
 static User connectedUser;
+static std::mutex UserMutex;
+static std::atomic_bool WasUserUpdated{false};
+static std::mutex SendMutex;
+static std::mutex ReplyMutex;
+static std::set<int> WaitingCommands;
+static std::deque<Reply> Replies;
+static std::atomic_int WaitingReplies{0};
+static std::atomic_bool Rejected{false};
 
 // We want to auto connect, and retry on failure, but not as fast as possible.
 // This does expoential backoff from 0.5 seconds to 1 minute
 static Backoff ReconnectTimeMs(500, 60 * 1000);
 static auto NextConnect = std::chrono::system_clock::now();
 static int Pid{0};
-static int Nonce{1};
+static std::atomic_int Nonce{1};
 static std::atomic_int SentPresence{0};
 static std::atomic_int AcceptedPresence{0};
 static std::atomic_bool ReconnectNow{false};
@@ -101,12 +124,11 @@ public:
 		ioThread = std::thread(
 		    [&]()
 		    {
-			    const std::chrono::duration<int64_t, std::milli> maxWait{500LL};
 			    Discord_UpdateConnection();
 			    while (keepRunning.load())
 			    {
 				    std::unique_lock<std::mutex> lock(waitForIOMutex);
-				    waitForIOActivity.wait_for(lock, maxWait);
+				    waitForIOActivity.wait_for(lock, std::chrono::milliseconds(WaitingReplies.load() > 0 ? 25 : 500));
 				    Discord_UpdateConnection();
 			    }
 		    });
@@ -144,6 +166,71 @@ public:
 
 static IoThreadHolder *IoThread{nullptr};
 
+static void ReadUser(User &target, JsonValue *user)
+{
+	StringCopyOptional(target.userId, GetStrMember(user, "id"));
+	StringCopyOptional(target.username, GetStrMember(user, "username"));
+	StringCopyOptional(target.globalName, GetStrMember(user, "global_name"));
+	StringCopyOptional(target.discriminator, GetStrMember(user, "discriminator"));
+	StringCopyOptional(target.avatar, GetStrMember(user, "avatar"));
+	target.premiumType = (DiscordPremiumType)GetIntMember(user, "premium_type");
+	target.bot = GetBoolMember(user, "bot");
+}
+
+static std::string Stringify(JsonDocument &message, const char *name)
+{
+	auto member = message.FindMember(name);
+
+	if (member == message.MemberEnd() || member->value.IsNull())
+		return std::string();
+
+	rapidjson::StringBuffer buffer;
+	rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+	member->value.Accept(writer);
+	return std::string(buffer.GetString(), buffer.GetSize());
+}
+
+static void PushReply(Reply &&reply)
+{
+	std::lock_guard<std::mutex> guard(ReplyMutex);
+
+	if (Replies.size() >= MaxReplies)
+		Replies.pop_front();
+
+	Replies.push_back(std::move(reply));
+}
+
+static bool TakeWaiting(int id)
+{
+	std::lock_guard<std::mutex> guard(ReplyMutex);
+
+	if (WaitingCommands.erase(id) == 0)
+		return false;
+
+	WaitingReplies.store((int)WaitingCommands.size());
+	return true;
+}
+
+static void DropWaiting(const char *message)
+{
+	std::set<int> dropped;
+
+	{
+		std::lock_guard<std::mutex> guard(ReplyMutex);
+		dropped.swap(WaitingCommands);
+		WaitingReplies.store(0);
+	}
+
+	for (const int id : dropped)
+	{
+		Reply reply;
+		reply.id = id;
+		reply.code = -1;
+		reply.json = message;
+		PushReply(std::move(reply));
+	}
+}
+
 #ifdef DISCORD_DISABLE_IO_THREAD
 void Discord_UpdateConnection(void)
 #else
@@ -156,6 +243,9 @@ static void Discord_UpdateConnection(void)
 	if (!Connection->IsOpen())
 	{
 		const auto now = std::chrono::system_clock::now();
+
+		if (Rejected.load() && !ReconnectNow.load())
+			return;
 
 		if (now >= NextProbe && now < NextConnect)
 		{
@@ -174,6 +264,7 @@ static void Discord_UpdateConnection(void)
 
 		if (ReconnectNow.exchange(false))
 		{
+			Rejected.store(false);
 			ReconnectTimeMs.reset();
 			NextConnect = now;
 		}
@@ -200,7 +291,31 @@ static void Discord_UpdateConnection(void)
 
 			if (nonce)
 			{
-				if (evtName && strcmp(evtName, "ERROR") == 0)
+				const int id = atoi(nonce);
+
+				if (id < 0)
+					continue;
+
+				const bool failed = evtName && strcmp(evtName, "ERROR") == 0;
+
+				if (TakeWaiting(id))
+				{
+					Reply reply;
+					reply.id = id;
+					reply.ok = !failed;
+
+					if (failed)
+					{
+						auto data = GetObjMember(&message, "data");
+						reply.code = GetIntMember(data, "code");
+						reply.json = GetStrMember(data, "message", "");
+					}
+					else
+						reply.json = Stringify(message, "data");
+
+					PushReply(std::move(reply));
+				}
+				else if (failed)
 				{
 					auto data = GetObjMember(&message, "data");
 					LastErrorCode = GetIntMember(data, "code");
@@ -208,7 +323,7 @@ static void Discord_UpdateConnection(void)
 					GotErrorMessage.store(true);
 				}
 				else if (strcmp(GetStrMember(&message, "cmd", ""), "SET_ACTIVITY") == 0)
-					AcceptedPresence.store(atoi(nonce));
+					AcceptedPresence.store(id);
 			}
 			else
 			{
@@ -242,31 +357,29 @@ static void Discord_UpdateConnection(void)
 				else if (strcmp(evtName, "ACTIVITY_JOIN_REQUEST") == 0)
 				{
 					auto user = GetObjMember(data, "user");
-					auto userId = GetStrMember(user, "id");
-					auto username = GetStrMember(user, "username");
+					auto joinReq = GetStrMember(user, "id") && GetStrMember(user, "username") ? JoinAskQueue.GetNextAddMessage() : nullptr;
 
-					auto joinReq = JoinAskQueue.GetNextAddMessage();
-
-					if (userId && username && joinReq)
+					if (joinReq)
 					{
-						StringCopy(joinReq->userId, userId);
-						StringCopy(joinReq->username, username);
-						StringCopyOptional(joinReq->globalName, GetStrMember(user, "global_name"));
-						StringCopyOptional(joinReq->discriminator, GetStrMember(user, "discriminator"));
-						StringCopyOptional(joinReq->avatar, GetStrMember(user, "avatar"));
-
-						auto premiumType = GetIntMember(user, "premium_type");
-
-						if (premiumType)
-							joinReq->premiumType = (DiscordPremiumType)premiumType;
-
-						auto bot = GetBoolMember(user, "bot");
-
-						if (bot)
-							joinReq->bot = bot;
-
+						ReadUser(*joinReq, user);
 						JoinAskQueue.CommitAdd();
 					}
+				}
+				else if (strcmp(evtName, "CURRENT_USER_UPDATE") == 0)
+				{
+					if (GetStrMember(data, "id") && GetStrMember(data, "username"))
+					{
+						std::lock_guard<std::mutex> guard(UserMutex);
+						ReadUser(connectedUser, data);
+						WasUserUpdated.store(true);
+					}
+				}
+				else if (strcmp(evtName, "READY") != 0)
+				{
+					Reply reply;
+					reply.event = evtName;
+					reply.json = Stringify(message, "data");
+					PushReply(std::move(reply));
 				}
 			}
 		}
@@ -304,11 +417,12 @@ static void SignalIOActivity()
 
 static bool RegisterForEvent(const char *evtName)
 {
+	std::lock_guard<std::mutex> guard(SendMutex);
 	auto qmessage = SendQueue.GetNextAddMessage();
 
 	if (qmessage)
 	{
-		qmessage->length = JsonWriteSubscribeCommand(qmessage->buffer, sizeof(qmessage->buffer), Nonce++, evtName);
+		qmessage->length = JsonWriteSubscribeCommand(qmessage->buffer, sizeof(qmessage->buffer), -(Nonce++), evtName);
 		SendQueue.CommitAdd();
 		SignalIOActivity();
 		return true;
@@ -319,11 +433,12 @@ static bool RegisterForEvent(const char *evtName)
 
 static bool DeregisterForEvent(const char *evtName)
 {
+	std::lock_guard<std::mutex> guard(SendMutex);
 	auto qmessage = SendQueue.GetNextAddMessage();
 
 	if (qmessage)
 	{
-		qmessage->length = JsonWriteUnsubscribeCommand(qmessage->buffer, sizeof(qmessage->buffer), Nonce++, evtName);
+		qmessage->length = JsonWriteUnsubscribeCommand(qmessage->buffer, sizeof(qmessage->buffer), -(Nonce++), evtName);
 		SendQueue.CommitAdd();
 		SignalIOActivity();
 		return true;
@@ -409,26 +524,10 @@ void Discord_Initialize(const char *applicationId, DiscordEventHandlers *handler
 		auto data = GetObjMember(&readyMessage, "data");
 		auto user = GetObjMember(data, "user");
 
-		auto userId = GetStrMember(user, "id");
-		auto username = GetStrMember(user, "username");
-
-		if (userId && username)
+		if (GetStrMember(user, "id") && GetStrMember(user, "username"))
 		{
-			StringCopy(connectedUser.userId, userId);
-			StringCopy(connectedUser.username, username);
-			StringCopyOptional(connectedUser.globalName, GetStrMember(user, "global_name"));
-			StringCopyOptional(connectedUser.discriminator, GetStrMember(user, "discriminator"));
-			StringCopyOptional(connectedUser.avatar, GetStrMember(user, "avatar"));
-
-			auto premiumType = GetIntMember(user, "premium_type");
-
-			if (premiumType)
-				connectedUser.premiumType = (DiscordPremiumType)premiumType;
-
-			auto bot = GetBoolMember(user, "bot");
-
-			if (bot)
-				connectedUser.bot = bot;
+			std::lock_guard<std::mutex> guard(UserMutex);
+			ReadUser(connectedUser, user);
 		}
 
 		WasJustConnected.exchange(true);
@@ -440,6 +539,10 @@ void Discord_Initialize(const char *applicationId, DiscordEventHandlers *handler
 		LastDisconnectErrorCode = err;
 		StringCopy(LastDisconnectErrorMessage, message);
 		WasJustDisconnected.exchange(true);
+		DropWaiting("Disconnected");
+
+		if (err == InvalidClientId)
+			Rejected.store(true);
 
 		NextConnect = std::chrono::system_clock::now() + std::chrono::duration<int64_t, std::milli>{ReconnectTimeMs.nextDelay()};
 	};
@@ -452,11 +555,30 @@ void Discord_Shutdown(void)
 	if (!Connection)
 		return;
 
+	if (IoThread != nullptr)
+	{
+		IoThread->Stop();
+		delete IoThread;
+		IoThread = nullptr;
+	}
+
 	Connection->onConnect = nullptr;
 	Connection->onDisconnect = nullptr;
 
-	Handlers = {};
+	{
+		std::lock_guard<std::mutex> guard(HandlerMutex);
+		Handlers = {};
+	}
 
+	{
+		std::lock_guard<std::mutex> guard(ReplyMutex);
+		WaitingCommands.clear();
+		Replies.clear();
+		WaitingReplies.store(0);
+	}
+
+	Rejected.store(false);
+	WasUserUpdated.store(false);
 	SentPresence.store(0);
 	AcceptedPresence.store(0);
 	WasAvailable = false;
@@ -465,13 +587,6 @@ void Discord_Shutdown(void)
 
 	QueuedPresence.length = 0;
 	UpdatePresence.exchange(false);
-
-	if (IoThread != nullptr)
-	{
-		IoThread->Stop();
-		delete IoThread;
-		IoThread = nullptr;
-	}
 
 	RpcConnection::Destroy(Connection);
 }
@@ -504,6 +619,7 @@ void Discord_Respond(const char *userId, DiscordActivityJoinRequestReply reply)
 	if (!Connection || !Connection->IsOpen())
 		return;
 
+	std::lock_guard<std::mutex> guard(SendMutex);
 	auto qmessage = SendQueue.GetNextAddMessage();
 
 	if (qmessage)
@@ -512,6 +628,49 @@ void Discord_Respond(const char *userId, DiscordActivityJoinRequestReply reply)
 		SendQueue.CommitAdd();
 		SignalIOActivity();
 	}
+}
+
+int Discord_SendCommand(const char *command, const char *arguments, const char *event)
+{
+	if (!Connection || !Connection->IsOpen())
+		return 0;
+
+	static char buffer[MaxMessageSize];
+
+	std::lock_guard<std::mutex> guard(SendMutex);
+	const int id = Nonce++;
+	const size_t length = JsonWriteCommand(buffer, sizeof(buffer), id, command, arguments, event);
+
+	if (length == 0)
+		return 0;
+
+	auto qmessage = SendQueue.GetNextAddMessage();
+
+	if (!qmessage)
+		return 0;
+
+	{
+		std::lock_guard<std::mutex> replies(ReplyMutex);
+		WaitingCommands.insert(id);
+		WaitingReplies.store((int)WaitingCommands.size());
+	}
+
+	memcpy(qmessage->buffer, buffer, length);
+	qmessage->length = length;
+	SendQueue.CommitAdd();
+	SignalIOActivity();
+	return id;
+}
+
+bool Discord_IsRejected(void)
+{
+	return Rejected.load();
+}
+
+static void CallWithUser(void (*callback)(const DiscordUser *), const User &source)
+{
+	const DiscordUser user{source.userId, source.username, source.globalName, source.discriminator, source.avatar, source.premiumType, source.bot};
+	callback(&user);
 }
 
 void Discord_RunCallbacks(void)
@@ -536,16 +695,52 @@ void Discord_RunCallbacks(void)
 
 		if (Handlers.ready)
 		{
-			DiscordUser du{connectedUser.userId,
-				       connectedUser.username,
-				       connectedUser.globalName,
-				       connectedUser.discriminator,
-				       connectedUser.avatar,
-				       connectedUser.premiumType,
-				       connectedUser.bot};
+			User user;
 
-			Handlers.ready(&du);
+			{
+				std::lock_guard<std::mutex> userGuard(UserMutex);
+				user = connectedUser;
+			}
+
+			CallWithUser(Handlers.ready, user);
 		}
+	}
+
+	if (WasUserUpdated.exchange(false))
+	{
+		std::lock_guard<std::mutex> guard(HandlerMutex);
+
+		if (Handlers.userUpdated)
+		{
+			User user;
+
+			{
+				std::lock_guard<std::mutex> userGuard(UserMutex);
+				user = connectedUser;
+			}
+
+			CallWithUser(Handlers.userUpdated, user);
+		}
+	}
+
+	std::deque<Reply> replies;
+
+	{
+		std::lock_guard<std::mutex> guard(ReplyMutex);
+		replies.swap(Replies);
+	}
+
+	for (const Reply &reply : replies)
+	{
+		std::lock_guard<std::mutex> guard(HandlerMutex);
+
+		if (reply.id > 0)
+		{
+			if (Handlers.commandReply)
+				Handlers.commandReply(reply.id, reply.ok, reply.code, reply.json.c_str());
+		}
+		else if (Handlers.dispatched)
+			Handlers.dispatched(reply.event.c_str(), reply.json.c_str());
 	}
 
 	if (GotErrorMessage.exchange(false))
@@ -580,17 +775,7 @@ void Discord_RunCallbacks(void)
 			std::lock_guard<std::mutex> guard(HandlerMutex);
 
 			if (Handlers.joinRequest)
-			{
-				DiscordUser du{req->userId,
-					       req->username,
-					       req->globalName,
-					       req->discriminator,
-					       req->avatar,
-					       req->premiumType,
-					       req->bot};
-
-				Handlers.joinRequest(&du);
-			}
+				CallWithUser(Handlers.joinRequest, *req);
 		}
 
 		JoinAskQueue.CommitSend();
@@ -625,6 +810,11 @@ void Discord_UpdateHandlers(DiscordEventHandlers *newHandlers)
 			RegisterForEvent("ACTIVITY_JOIN_REQUEST");
 		else if (Handlers.joinRequest && !newHandlers->joinRequest)
 			DeregisterForEvent("ACTIVITY_JOIN_REQUEST");
+
+		if (!Handlers.userUpdated && newHandlers->userUpdated)
+			RegisterForEvent("CURRENT_USER_UPDATE");
+		else if (Handlers.userUpdated && !newHandlers->userUpdated)
+			DeregisterForEvent("CURRENT_USER_UPDATE");
 
 		Handlers = *newHandlers;
 	}

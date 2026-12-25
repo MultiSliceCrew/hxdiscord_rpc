@@ -415,4 +415,19 @@ extern class DiscordEventHandlers
 	 * Callback for when the Social SDK needs the player to connect their Discord account.
 	 */
 	var authorizationRequired:cpp.Callable<() -> Void>;
+
+	/**
+	 * Callback for when the connected player changes their name, avatar or plan.
+	 */
+	var userUpdated:cpp.Callable<(user:cpp.RawConstPointer<DiscordUser>) -> Void>;
+
+	/**
+	 * Callback for the answer of a command sent with `DiscordEvents.command`.
+	 */
+	var commandReply:cpp.Callable<(id:Int, ok:Bool, code:Int, json:cpp.ConstCharStar) -> Void>;
+
+	/**
+	 * Callback for the events subscribed with `DiscordEvents.subscribe`.
+	 */
+	var dispatched:cpp.Callable<(event:cpp.ConstCharStar, json:cpp.ConstCharStar) -> Void>;
 }

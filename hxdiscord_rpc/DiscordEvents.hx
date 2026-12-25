@@ -16,6 +16,20 @@ typedef DiscordUserData =
 	var bot:Bool;
 }
 
+typedef DiscordReply =
+{
+	var ok:Bool;
+	var code:Int;
+	var message:String;
+	var data:Dynamic;
+}
+
+private typedef WaitingCommand =
+{
+	var callback:DiscordReply->Void;
+	var expires:Float;
+}
+
 enum DiscordEvent
 {
 	Ready(user:DiscordUserData);
@@ -179,10 +193,94 @@ class DiscordPresence
 			return null;
 		var text:String = value;
 		if (text.length > max)
-			text = text.substr(0, max - 1) + '…';
+		{
+			var end:Int = max - 1;
+			var last:Int = StringTools.fastCodeAt(text, end - 1);
+			if (last >= 0xD800 && last <= 0xDBFF)
+				end--;
+			text = text.substr(0, end) + '…';
+		}
 		while (text.length > 0 && text.length < min)
 			text += ' ';
 		return text;
+	}
+
+	/**
+	 * What Discord would refuse or ignore in this presence, or an empty list.
+	 */
+	public function problems():Array<String>
+	{
+		var found:Array<String> = [];
+		checkText(found, 'state', state, 128, 2);
+		checkText(found, 'details', details, 128, 2);
+		checkText(found, 'largeImageText', largeImageText, 128, 2);
+		checkText(found, 'smallImageText', smallImageText, 128, 2);
+		checkLink(found, 'stateUrl', stateUrl, 256);
+		checkLink(found, 'detailsUrl', detailsUrl, 256);
+		checkLink(found, 'largeImageUrl', largeImageUrl, 256);
+		checkLink(found, 'smallImageUrl', smallImageUrl, 256);
+		checkButton(found, 'button 1', button1Label, button1Url);
+		checkButton(found, 'button 2', button2Label, button2Url);
+		checkText(found, 'matchSecret', matchSecret, 128, 2);
+		checkText(found, 'joinSecret', joinSecret, 128, 2);
+		checkText(found, 'spectateSecret', spectateSecret, 128, 2);
+		var hasButton:Bool = filled(button1Label) || filled(button2Label);
+		if (hasButton && (filled(matchSecret) || filled(joinSecret) || filled(spectateSecret)))
+			found.push('secrets are not sent together with buttons');
+		if (filled(joinSecret) && !filled(partyId))
+			found.push('joinSecret needs a partyId');
+		if (filled(joinSecret) && joinSecret == partyId)
+			found.push('joinSecret must be different from partyId');
+		if (partyMax > 0 && partySize > partyMax)
+			found.push('partySize is bigger than partyMax');
+		if (partyMax > 0 && partySize < 1)
+			found.push('partySize must be at least 1');
+		if (endTimestamp > 0 && startTimestamp > endTimestamp)
+			found.push('startTimestamp is after endTimestamp');
+		if (filled(largeImageText) && !filled(largeImageKey))
+			found.push('largeImageText needs a largeImageKey');
+		if (filled(smallImageKey) && !filled(largeImageKey))
+			found.push('smallImageKey needs a largeImageKey');
+		return found;
+	}
+
+	static function filled(value:Null<String>):Bool
+	{
+		return value != null && value.length > 0;
+	}
+
+	static function checkText(found:Array<String>, name:String, value:Null<String>, max:Int, min:Int):Void
+	{
+		if (!filled(value))
+			return;
+		if (value.length > max)
+			found.push('$name is longer than $max characters');
+		else if (value.length < min)
+			found.push('$name is shorter than $min characters');
+	}
+
+	static function checkLink(found:Array<String>, name:String, value:Null<String>, max:Int):Void
+	{
+		if (!filled(value))
+			return;
+		if (value.length > max)
+			found.push('$name is longer than $max characters');
+		if (!StringTools.startsWith(value, 'https://') && !StringTools.startsWith(value, 'http://'))
+			found.push('$name is not a web link');
+	}
+
+	static function checkButton(found:Array<String>, name:String, label:Null<String>, url:Null<String>):Void
+	{
+		if (!filled(label) && !filled(url))
+			return;
+		if (!filled(label))
+			found.push('$name has no label');
+		else if (label.length > 32)
+			found.push('$name label is longer than 32 characters');
+		if (!filled(url))
+			found.push('$name has no link');
+		else
+			checkLink(found, '$name link', url, 512);
 	}
 
 	public function merge(other:Null<DiscordPresence>):DiscordPresence
@@ -345,6 +443,30 @@ class DiscordEvents
 
 	public static var pending(get, never):Bool;
 
+	/**
+	 * Whether Discord refused the application id. It isn't tried again until `reconnect` or `init`.
+	 */
+	public static var rejected(get, never):Bool;
+
+	/**
+	 * Called when the connected player changes their name, avatar or plan.
+	 */
+	public static var onUserUpdate:Null<DiscordUserData->Void> = null;
+
+	/**
+	 * Commands sent, answered and failed, and presences sent, since `init`.
+	 */
+	public static var stats(default, null):{commands:Int, replies:Int, failures:Int, presences:Int, connections:Int} = blankStats();
+
+	static var waiting:Map<Int, WaitingCommand> = [];
+
+	static var listeners:Map<String, Array<Dynamic->Void>> = [];
+
+	static function blankStats()
+	{
+		return {commands: 0, replies: 0, failures: 0, presences: 0, connections: 0};
+	}
+
 	static function get_pending():Bool
 	{
 		return pendingPresence != null;
@@ -386,6 +508,8 @@ class DiscordEvents
 		pendingPresence = null;
 		lastUpdateTime = -1;
 		rateLimit.reset();
+		waiting = [];
+		stats = blankStats();
 		return true;
 	}
 
@@ -399,6 +523,7 @@ class DiscordEvents
 		status = 'offline';
 		lastPresence = null;
 		pendingPresence = null;
+		waiting = [];
 	}
 
 	public static function update():Void
@@ -406,6 +531,7 @@ class DiscordEvents
 		if (!initialized)
 			return;
 		DiscordQueue.Update();
+		expire(haxe.Timer.stamp());
 		if (pendingPresence != null && allowed(haxe.Timer.stamp()))
 		{
 			var presence:DiscordPresence = pendingPresence;
@@ -419,7 +545,14 @@ class DiscordEvents
 		if (!initialized)
 			return null;
 
-		var event:Null<DiscordEvent> = switch (DiscordQueue.Next())
+		var type:Int = DiscordQueue.Next();
+		while (type >= 8)
+		{
+			handleInternal(type);
+			type = DiscordQueue.Next();
+		}
+
+		var event:Null<DiscordEvent> = switch (type)
 		{
 			case 1: Ready(readUser());
 			case 2: Disconnected(DiscordQueue.ErrorCode(), field(0));
@@ -435,6 +568,180 @@ class DiscordEvents
 		return event;
 	}
 
+	static function handleInternal(type:Int):Void
+	{
+		switch (type)
+		{
+			case 8:
+				var user:DiscordUserData = readUser();
+				if (onUserUpdate != null)
+					onUserUpdate(user);
+			case 9:
+				finish(DiscordQueue.CommandId(), DiscordQueue.ErrorCode(), field(0));
+			case 10:
+				var name:String = field(1);
+				var handlers:Null<Array<Dynamic->Void>> = listeners.get(name);
+				if (handlers == null)
+					return;
+				var data:Dynamic = parse(field(0));
+				for (handler in handlers.copy())
+					handler(data);
+			default:
+		}
+	}
+
+	static function finish(id:Int, code:Int, text:String):Void
+	{
+		var entry:Null<WaitingCommand> = waiting.get(id);
+		if (code == 0)
+			stats.replies++;
+		else
+			stats.failures++;
+		if (entry == null)
+			return;
+		waiting.remove(id);
+		if (entry.callback != null)
+			entry.callback({
+				ok: code == 0,
+				code: code,
+				message: code == 0 ? '' : text,
+				data: code == 0 ? parse(text) : null
+			});
+	}
+
+	static function expire(now:Float):Void
+	{
+		var late:Null<Array<Int>> = null;
+		for (id => entry in waiting)
+		{
+			if (entry.expires > now)
+				continue;
+			if (late == null)
+				late = [];
+			late.push(id);
+		}
+		if (late == null)
+			return;
+		for (id in late)
+			finish(id, -2, 'Discord did not answer');
+	}
+
+	static function parse(text:Null<String>):Dynamic
+	{
+		if (text == null || text.length == 0)
+			return null;
+		try
+		{
+			return haxe.Json.parse(text);
+		}
+		catch (error:haxe.Exception)
+		{
+			return null;
+		}
+	}
+
+	/**
+	 * Send any command of the Discord RPC protocol and get its answer.
+	 * Desktop only. Commands that read private data need Discord to approve the application.
+	 * @return Whether it was sent. The callback is always called once when it was.
+	 */
+	public static function command(name:String, ?arguments:Dynamic, ?callback:DiscordReply->Void, timeout:Float = 10, ?event:String):Bool
+	{
+		if (!initialized || name == null || name.length == 0)
+			return false;
+		var id:Int = DiscordQueue.SendCommand(utf8(name), utf8(arguments == null ? null : haxe.Json.stringify(arguments)), utf8(event));
+		if (id <= 0)
+			return false;
+		stats.commands++;
+		waiting.set(id, {callback: callback, expires: haxe.Timer.stamp() + Math.max(0.1, timeout)});
+		return true;
+	}
+
+	/**
+	 * Listen to an event of the Discord RPC protocol, like `ACTIVITY_INVITE`.
+	 */
+	public static function subscribe(event:String, handler:Dynamic->Void, ?arguments:Dynamic, ?callback:DiscordReply->Void):Bool
+	{
+		var handlers:Null<Array<Dynamic->Void>> = listeners.get(event);
+		if (handlers == null)
+		{
+			handlers = [];
+			listeners.set(event, handlers);
+		}
+		if (!handlers.contains(handler))
+			handlers.push(handler);
+		return command('SUBSCRIBE', arguments ?? {}, callback, 10, event);
+	}
+
+	public static function unsubscribe(event:String, ?handler:Dynamic->Void):Void
+	{
+		var handlers:Null<Array<Dynamic->Void>> = listeners.get(event);
+		if (handlers == null)
+			return;
+		if (handler != null)
+			handlers.remove(handler);
+		if (handler != null && handlers.length > 0)
+			return;
+		listeners.remove(event);
+		command('UNSUBSCRIBE', {}, null, 10, event);
+	}
+
+	/**
+	 * Show the window to join a server inside the Discord app.
+	 * Takes a code or a `discord.gg` link. When it returns false or fails, open `inviteUrl` in the browser.
+	 */
+	public static function openServerInvite(invite:String, ?callback:DiscordReply->Void):Bool
+	{
+		var code:Null<String> = inviteCode(invite);
+		if (code == null)
+			return false;
+		return command('OPEN_OVERLAY_GUILD_INVITE', {code: code, pid: DiscordQueue.ProcessId()}, callback);
+	}
+
+	/**
+	 * Show the window that invites friends to the current party. The presence needs a party and a `joinSecret`.
+	 */
+	public static function openFriendInvite(?callback:DiscordReply->Void):Bool
+	{
+		return command('OPEN_OVERLAY_ACTIVITY_INVITE', {type: 1, pid: DiscordQueue.ProcessId()}, callback);
+	}
+
+	public static function inviteCode(invite:Null<String>):Null<String>
+	{
+		if (invite == null)
+			return null;
+		var text:String = StringTools.trim(invite);
+		var cut:Int = text.indexOf('?');
+		if (cut >= 0)
+			text = text.substr(0, cut);
+		while (StringTools.endsWith(text, '/'))
+			text = text.substr(0, text.length - 1);
+		text = text.substr(text.lastIndexOf('/') + 1);
+		return ~/^[A-Za-z0-9-]{2,64}$/.match(text) ? text : null;
+	}
+
+	public static function inviteUrl(invite:Null<String>):Null<String>
+	{
+		var code:Null<String> = inviteCode(invite);
+		return code == null ? null : 'https://discord.gg/$code';
+	}
+
+	/**
+	 * The name Discord shows for a player.
+	 */
+	public static function displayName(?user:DiscordUserData):Null<String>
+	{
+		var target:Null<DiscordUserData> = user ?? DiscordEvents.user;
+		if (target == null)
+			return null;
+		return target.globalName != null && target.globalName.length > 0 ? target.globalName : target.username;
+	}
+
+	static function get_rejected():Bool
+	{
+		return initialized && DiscordQueue.IsRejected();
+	}
+
 	static function track(event:DiscordEvent):Void
 	{
 		switch (event)
@@ -442,11 +749,17 @@ class DiscordEvents
 			case Ready(_):
 				status = 'ready';
 				lastError = null;
-				if (lastPresence != null && pendingPresence == null)
-					pendingPresence = lastPresence;
-				lastPresence = null;
+				stats.connections++;
+				if (DiscordQueue.UsesSocialSdk())
+				{
+					if (lastPresence != null && pendingPresence == null)
+						pendingPresence = lastPresence;
+					lastPresence = null;
+				}
+				for (name in listeners.keys())
+					command('SUBSCRIBE', {}, null, 10, name);
 			case Disconnected(code, message):
-				status = 'disconnected';
+				status = DiscordQueue.IsRejected() ? 'rejected' : 'disconnected';
 				lastError = message != null && message.length > 0 ? '$code: $message' : null;
 			case Errored(code, message):
 				status = 'error';
@@ -501,6 +814,7 @@ class DiscordEvents
 		lastPresence = presence;
 		lastUpdateTime = haxe.Timer.stamp();
 		rateLimit.record(lastUpdateTime);
+		stats.presences++;
 
 		DiscordQueue.UpdatePresenceEx(presence.type, utf8(presence.state), utf8(presence.details), presence.startTimestamp, presence.endTimestamp,
 			utf8(presence.largeImageKey), utf8(presence.largeImageText), utf8(presence.smallImageKey), utf8(presence.smallImageText),

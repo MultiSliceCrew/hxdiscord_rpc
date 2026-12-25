@@ -87,6 +87,31 @@ var rotator = new DiscordRotator(16).addLine("Score: 12000").addLine("Accuracy: 
 if (rotator.update(elapsed)) DiscordEvents.updatePresence(rotator.apply(base));
 ```
 
+`problems()` lists what Discord would refuse in a presence, like a link that isn't a web link or a `joinSecret` without a party. Long texts are cut without breaking an emoji in half.
+
+`DiscordPresets` reads named presences from JSON, so a game or a mod can change them without code. A preset can extend another one:
+
+```haxe
+var presets = DiscordPresets.fromJson(sys.io.File.getContent('discord.json'));
+DiscordEvents.updatePresence(presets.get('song', ['song' => 'Bopeebo', 'accuracy' => '98']));
+```
+```json
+{
+	"base": { "largeImageKey": "icon", "largeImageText": "My Game" },
+	"song": { "extends": "base", "details": "{song}", "state": "{accuracy}%" }
+}
+```
+
+### Commands and invites (desktop)
+
+`DiscordEvents.openServerInvite("https://discord.gg/code", reply -> ...)` shows the window to join a server inside the Discord app. It returns false when Discord isn't connected, and `inviteUrl` gives the link to open in the browser instead. `openFriendInvite` shows the window that invites friends to the current party.
+
+`DiscordEvents.command(name, arguments, callback)` sends any command of the [RPC protocol](https://docs.discord.com/developers/topics/rpc). The callback is called once with `ok`, `code`, `message` and `data`, also when Discord closes or doesn't answer in time. `subscribe(event, handler)` listens to an event and subscribes again after every reconnection. Commands that read private data need Discord to approve the application.
+
+`DiscordSecret.encode(["room" => "ABCD"])` packs values for `joinSecret`, `decode` reads them in `JoinGame(secret)`, and `partyId(room)` gives an id that is different from the secret, as Discord asks.
+
+`onUserUpdate` is called when the player changes their name or avatar. When Discord refuses the application id, `status` is `rejected` and the library stops trying until `reconnect()`. `stats` counts connections, commands and presences.
+
 ### Usage Example
 
 Check out the [Sample Folder](sample/) for an example on how to use this library.

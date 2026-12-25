@@ -87,6 +87,9 @@ typedef struct DiscordEventHandlers
 	void (*spectateGame)(const char *spectateSecret);
 	void (*joinRequest)(const DiscordUser *request);
 	void (*authorizationRequired)(void);
+	void (*userUpdated)(const DiscordUser *user);
+	void (*commandReply)(int id, bool ok, int code, const char *json);
+	void (*dispatched)(const char *event, const char *json);
 } DiscordEventHandlers;
 
 void Discord_Register(const char *applicationId, const char *command);
@@ -104,6 +107,8 @@ void Discord_ClearPresence(void);
 void Discord_SetActivityName(const char *name);
 void Discord_Respond(const char *userid, DiscordActivityJoinRequestReply reply);
 void Discord_UpdateHandlers(DiscordEventHandlers *handlers);
+int Discord_SendCommand(const char *command, const char *arguments, const char *event);
+bool Discord_IsRejected(void);
 bool Discord_IsRunning(void);
 void Discord_Reconnect(void);
 bool Discord_PresenceAccepted(void);

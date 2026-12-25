@@ -195,6 +195,19 @@ void Discord_UpdateHandlers(DiscordEventHandlers *handlers)
 		Handlers = *handlers;
 }
 
+int Discord_SendCommand(const char *command, const char *arguments, const char *event)
+{
+	(void)command;
+	(void)arguments;
+	(void)event;
+	return 0;
+}
+
+bool Discord_IsRejected(void)
+{
+	return false;
+}
+
 bool Discord_IsRunning(void)
 {
 	return hxdiscord_social::Ready();

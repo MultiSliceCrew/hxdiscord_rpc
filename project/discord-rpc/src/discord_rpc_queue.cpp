@@ -5,12 +5,19 @@
 #include <mutex>
 #include <string>
 
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace
 {
 	struct QueuedEvent
 	{
 		int type = DiscordQueueEventType_None;
 		int errorCode = 0;
+		int id = 0;
 		int premiumType = 0;
 		bool bot = false;
 		std::string message;
@@ -127,6 +134,36 @@ namespace
 		push(std::move(event));
 	}
 
+	void onUserUpdated(const DiscordUser *user)
+	{
+		QueuedEvent event = fromUser(DiscordQueueEventType_UserUpdated, user);
+		{
+			std::lock_guard<std::mutex> guard(queueMutex);
+			connectedUser = event;
+			hasUser = true;
+		}
+		push(std::move(event));
+	}
+
+	void onCommandReply(int id, bool ok, int code, const char *json)
+	{
+		QueuedEvent event;
+		event.type = DiscordQueueEventType_CommandReply;
+		event.id = id;
+		event.errorCode = ok ? 0 : (code != 0 ? code : -1);
+		event.message = copy(json);
+		push(std::move(event));
+	}
+
+	void onDispatched(const char *name, const char *json)
+	{
+		QueuedEvent event;
+		event.type = DiscordQueueEventType_Dispatched;
+		event.secret = copy(name);
+		event.message = copy(json);
+		push(std::move(event));
+	}
+
 	const char *give(const std::string &value)
 	{
 		returned = value;
@@ -144,6 +181,9 @@ void DiscordQueue_Initialize(const char *applicationId, bool autoRegister, const
 	handlers.spectateGame = onSpectateGame;
 	handlers.joinRequest = onJoinRequest;
 	handlers.authorizationRequired = onAuthorizationRequired;
+	handlers.userUpdated = onUserUpdated;
+	handlers.commandReply = onCommandReply;
+	handlers.dispatched = onDispatched;
 	Discord_Initialize(applicationId, &handlers, autoRegister, optionalSteamId);
 }
 
@@ -210,6 +250,31 @@ int DiscordQueue_ErrorCode(void)
 {
 	std::lock_guard<std::mutex> guard(queueMutex);
 	return current.errorCode;
+}
+
+int DiscordQueue_CommandId(void)
+{
+	std::lock_guard<std::mutex> guard(queueMutex);
+	return current.id;
+}
+
+int DiscordQueue_SendCommand(const char *command, const char *arguments, const char *event)
+{
+	return Discord_SendCommand(command, arguments, event);
+}
+
+int DiscordQueue_ProcessId(void)
+{
+#ifdef _WIN32
+	return _getpid();
+#else
+	return (int)getpid();
+#endif
+}
+
+bool DiscordQueue_IsRejected(void)
+{
+	return Discord_IsRejected();
 }
 
 int DiscordQueue_PremiumType(void)

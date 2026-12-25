@@ -3,6 +3,8 @@
 #include "connection.hpp"
 #include "serialization.hpp"
 
+#include <atomic>
+
 struct RpcConnection
 {
 	enum class ErrorCode : int
@@ -41,7 +43,7 @@ struct RpcConnection
 	};
 
 	BaseConnection *connection{nullptr};
-	State state{State::Disconnected};
+	std::atomic<State> state{State::Disconnected};
 	void (*onConnect)(JsonDocument &message){nullptr};
 	void (*onDisconnect)(int errorCode, const char *message){nullptr};
 	char appId[64]{};

@@ -11,7 +11,10 @@ typedef enum DiscordQueueEventType
 	DiscordQueueEventType_JoinGame = 4,
 	DiscordQueueEventType_SpectateGame = 5,
 	DiscordQueueEventType_JoinRequest = 6,
-	DiscordQueueEventType_AuthorizationRequired = 7
+	DiscordQueueEventType_AuthorizationRequired = 7,
+	DiscordQueueEventType_UserUpdated = 8,
+	DiscordQueueEventType_CommandReply = 9,
+	DiscordQueueEventType_Dispatched = 10
 } DiscordQueueEventType;
 
 typedef enum DiscordQueueField
@@ -33,6 +36,7 @@ int DiscordQueue_Pending(void);
 void DiscordQueue_Clear(void);
 const char *DiscordQueue_String(int field);
 int DiscordQueue_ErrorCode(void);
+int DiscordQueue_CommandId(void);
 int DiscordQueue_PremiumType(void);
 bool DiscordQueue_Bot(void);
 const char *DiscordQueue_ConnectedUserId(void);
@@ -51,6 +55,9 @@ void DiscordQueue_UpdatePresenceEx(int type, const char *state, const char *deta
 	const char *spectateSecret, bool instance, int statusDisplayType, const char *stateUrl, const char *detailsUrl, const char *largeImageUrl,
 	const char *smallImageUrl);
 void DiscordQueue_SetActivityName(const char *name);
+int DiscordQueue_SendCommand(const char *command, const char *arguments, const char *event);
+int DiscordQueue_ProcessId(void);
+bool DiscordQueue_IsRejected(void);
 bool DiscordQueue_IsRunning(void);
 void DiscordQueue_Reconnect(void);
 bool DiscordQueue_PresenceAccepted(void);

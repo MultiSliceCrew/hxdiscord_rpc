@@ -290,3 +290,38 @@ size_t JsonWriteJoinReply(char *dest, size_t maxLen, const char *userId, Discord
 
 	return writer.Size();
 }
+
+size_t JsonWriteCommand(char *dest, size_t maxLen, int nonce, const char *command, const char *arguments, const char *event)
+{
+	if (command == nullptr || !command[0])
+		return 0;
+
+	if (arguments != nullptr && arguments[0])
+	{
+		rapidjson::Document parsed;
+
+		if (parsed.Parse(arguments).HasParseError() || !parsed.IsObject())
+			return 0;
+	}
+
+	JsonWriter writer(dest, maxLen);
+
+	{
+		WriteObject obj(writer);
+
+		JsonWriteNonce(writer, nonce);
+
+		WriteKey(writer, "cmd");
+		writer.String(command);
+
+		WriteOptionalString(writer, "evt", event);
+
+		if (arguments != nullptr && arguments[0])
+		{
+			WriteKey(writer, "args");
+			writer.RawValue(arguments, strlen(arguments), rapidjson::kObjectType);
+		}
+	}
+
+	return writer.Full() ? 0 : writer.Size();
+}

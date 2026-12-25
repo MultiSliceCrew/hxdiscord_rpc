@@ -41,6 +41,7 @@ size_t JsonWriteRichPresenceObj(char *dest, size_t maxLen, int nonce, int pid, c
 size_t JsonWriteSubscribeCommand(char *dest, size_t maxLen, int nonce, const char *evtName);
 size_t JsonWriteUnsubscribeCommand(char *dest, size_t maxLen, int nonce, const char *evtName);
 size_t JsonWriteJoinReply(char *dest, size_t maxLen, const char *userId, DiscordActivityJoinRequestReply reply, int nonce);
+size_t JsonWriteCommand(char *dest, size_t maxLen, int nonce, const char *command, const char *arguments, const char *event);
 
 class LinearAllocator
 {
@@ -108,6 +109,10 @@ public:
 			*current_++ = c;
 	}
 	void Flush() {}
+	bool Full() const
+	{
+		return current_ >= end_;
+	}
 	size_t GetSize() const
 	{
 		return (size_t)(current_ - buffer_);
@@ -134,6 +139,11 @@ public:
 	size_t Size() const
 	{
 		return stringBuffer_.GetSize();
+	}
+
+	bool Full() const
+	{
+		return stringBuffer_.Full();
 	}
 };
 

@@ -2,8 +2,6 @@
 #include "discord_rpc.hpp"
 #include "serialization.hpp"
 
-#include <atomic>
-
 static RpcConnection Instance;
 
 RpcConnection *RpcConnection::Create(const char *applicationId)
@@ -37,6 +35,8 @@ void RpcConnection::Open()
 			if (cmd && evt && !strcmp(cmd, "DISPATCH") && !strcmp(evt, "READY"))
 			{
 				state = State::Connected;
+				lastErrorCode = (int)ErrorCode::PipeClosed;
+				StringCopy(lastErrorMessage, "Pipe closed");
 
 				if (onConnect)
 					onConnect(message);

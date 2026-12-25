@@ -30,6 +30,18 @@ extern class DiscordQueue
 	@:native('DiscordQueue_ErrorCode')
 	static function ErrorCode():Int;
 
+	@:native('DiscordQueue_CommandId')
+	static function CommandId():Int;
+
+	@:native('DiscordQueue_SendCommand')
+	static function SendCommand(command:cpp.ConstCharStar, arguments:cpp.ConstCharStar, event:cpp.ConstCharStar):Int;
+
+	@:native('DiscordQueue_ProcessId')
+	static function ProcessId():Int;
+
+	@:native('DiscordQueue_IsRejected')
+	static function IsRejected():Bool;
+
 	@:native('DiscordQueue_PremiumType')
 	static function PremiumType():Int;
 
