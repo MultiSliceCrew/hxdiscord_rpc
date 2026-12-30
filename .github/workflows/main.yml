@@ -45,6 +45,12 @@ jobs:
           g++ -std=c++17 -Iproject/discord-rpc/include -Iproject/discord-rpc/src -Iproject/rapidjson/include project/tests/ipc_test.cpp project/discord-rpc/src/connection_unix.cpp project/discord-rpc/src/rpc_connection.cpp project/discord-rpc/src/discord_rpc.cpp project/discord-rpc/src/discord_rpc_queue.cpp project/discord-rpc/src/serialization.cpp project/discord-rpc/src/discord_register_linux.cpp -o ipc_test -lpthread
           ./ipc_test
 
+      - name: Presence Test
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          haxe -cp project/tests -lib hxdiscord_rpc -main PresenceTest -cpp presence_test
+          ./presence_test/PresenceTest
+
       - name: Build Unix
         if: startsWith(matrix.os, 'macos') || startsWith(matrix.os, 'ubuntu')
         run: cd sample && haxe build-unix.hxml

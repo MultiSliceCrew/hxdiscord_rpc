@@ -346,7 +346,7 @@ void DiscordQueue_UpdatePresenceEx(int type, const char *state, const char *deta
 	const char *largeImageText, const char *smallImageKey, const char *smallImageText, const char *partyId, int partySize, int partyMax, int partyPrivacy,
 	const char *button1Label, const char *button1Url, const char *button2Label, const char *button2Url, const char *matchSecret, const char *joinSecret,
 	const char *spectateSecret, bool instance, int statusDisplayType, const char *stateUrl, const char *detailsUrl, const char *largeImageUrl,
-	const char *smallImageUrl)
+	const char *smallImageUrl, const char *name)
 {
 	DiscordRichPresence presence = {};
 	presence.type = (DiscordActivityType)type;
@@ -375,6 +375,7 @@ void DiscordQueue_UpdatePresenceEx(int type, const char *state, const char *deta
 	presence.detailsUrl = nullIfEmpty(detailsUrl);
 	presence.largeImageUrl = nullIfEmpty(largeImageUrl);
 	presence.smallImageUrl = nullIfEmpty(smallImageUrl);
+	presence.name = nullIfEmpty(name);
 	Discord_UpdatePresence(&presence);
 }
 

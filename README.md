@@ -66,6 +66,8 @@ python3 tools/prepare_social_sdk.py DiscordSocialSdk.zip discord-social-sdk --ap
 
 The player is never sent to Discord on their own. When there is no saved sign in, `AuthorizationRequired` arrives and the game shows a button that calls `DiscordEvents.authorize()`. After that the refresh token is saved and every launch connects by itself. `DiscordEvents.signOut()` forgets it, `DiscordEvents.authorized` tells if the player is signed in, `DiscordEvents.socialSdk` tells which backend is in use, and `DiscordEvents.autoAuthorize = true` restores the old behaviour of opening the sign in at start.
 
+When a presence has a party and a `joinSecret`, friends can join from the Discord app of the phone too, and the game gets `JoinGame(secret)` as on desktop.
+
 ### Connection
 
 `DiscordEvents.running` tells if a Discord app is open, even before connecting. On Linux it is found in the normal place and in the Flatpak and Snap packages of Discord, Discord PTB, Discord Canary and Vesktop. When Discord opens after the game, the library notices it within a few seconds, and `DiscordEvents.reconnect()` tries right away. `DiscordEvents.presenceAccepted` is true once Discord confirms the last presence, `DiscordEvents.environment` says which Discord app is connected, and `DiscordEvents.avatarUrl(user, size)` gives the profile picture of a user.
@@ -87,6 +89,10 @@ var rotator = new DiscordRotator(16).addLine("Score: 12000").addLine("Accuracy: 
 if (rotator.update(elapsed)) DiscordEvents.updatePresence(rotator.apply(base));
 ```
 
+`name` replaces the name of the application in one presence, and `DiscordEvents.setActivityName` in all of them. `song(title, artist, elapsed, length)` shows a song with its progress bar, like a music app. `DiscordActivityKind` and `DiscordStatusText` have the names for `type` and `statusDisplayType`.
+
+Times that move by a second or less don't make a new presence (`timestampTolerance`), so a game can call `updatePresence` with `progress` as often as it wants without filling the limit of Discord.
+
 `problems()` lists what Discord would refuse in a presence, like a link that isn't a web link or a `joinSecret` without a party. Long texts are cut without breaking an emoji in half.
 
 `DiscordPresets` reads named presences from JSON, so a game or a mod can change them without code. A preset can extend another one:
@@ -101,6 +107,19 @@ DiscordEvents.updatePresence(presets.get('song', ['song' => 'Bopeebo', 'accuracy
 	"song": { "extends": "base", "details": "{song}", "state": "{accuracy}%" }
 }
 ```
+
+When nothing shows in Discord, `DiscordEvents.diagnose()` says why: Discord is closed, the application id is unknown, a change waits for the limit, or what is wrong in the presence.
+
+### Online rooms
+
+`DiscordParty` puts a room in the presence, with a secret for who joins. A full room, or one with `open = false`, can't be joined, and only then the buttons stay, because Discord doesn't show both.
+
+```haxe
+DiscordParty.room('ABCD', 1, 4).apply(presence);
+DiscordEvents.updatePresence(presence);
+```
+
+The game of the friend receives `JoinGame(secret)`, and `DiscordParty.roomOf(secret)` gives `ABCD`.
 
 ### Commands and invites (desktop)
 

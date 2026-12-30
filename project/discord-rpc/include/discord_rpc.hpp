@@ -65,6 +65,7 @@ typedef struct DiscordRichPresence
 	const char *detailsUrl;
 	const char *largeImageUrl;
 	const char *smallImageUrl;
+	const char *name;
 } DiscordRichPresence;
 
 typedef struct DiscordUser

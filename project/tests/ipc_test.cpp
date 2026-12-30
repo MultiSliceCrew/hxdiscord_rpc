@@ -191,6 +191,16 @@ struct FakeDiscord
 	}
 };
 
+static bool nested = false;
+
+static void updatesHandlers(const DiscordUser *user)
+{
+	(void)user;
+	DiscordEventHandlers handlers = {};
+	Discord_UpdateHandlers(&handlers);
+	nested = true;
+}
+
 static void sendPresence(const char *details)
 {
 	DiscordQueue_UpdatePresence(0, "state", details, 0, 0, "", "", "", "", "", 0, 0, 0, "", "", "", "", "", "", "", false);
@@ -266,6 +276,17 @@ int main()
 
 		sendPresence("first");
 		expect(waitFor([&]() { return DiscordQueue_PresenceAccepted(); }), "presence is accepted");
+		expect(!discord.has("\"name\":"), "no name of its own unless asked");
+		DiscordQueue_SetActivityName("Ch\xC3\xA1");
+		sendPresence("named");
+		expect(waitFor([&]() { return discord.has("\"name\":\"Ch\xC3\xA1\""); }), "a name for every presence");
+		DiscordQueue_UpdatePresenceEx(0, "state", "own name", 0, 0, "", "", "", "", "", 0, 0, 0, "", "", "", "", "", "", "", false, 0, "", "", "", "", "Chapter Two");
+		expect(waitFor([&]() { return discord.has("\"name\":\"Chapter Two\""); }), "a presence with its own name");
+		DiscordQueue_SetActivityName("");
+		const int sent = discord.presences;
+		sendPresence(std::string(20000, 'x').c_str());
+		waitFor([]() { return false; }, 700);
+		expect(Discord_IsReady() && discord.presences == sent, "a presence that is too big isn't sent in half");
 		sendPresence("refuse me");
 		expect(!DiscordQueue_PresenceAccepted(), "new presence is not accepted yet");
 		expect(waitFor([&]() { drain(); return events[3] == 1; }), "refused presence reports an error");
@@ -304,6 +325,16 @@ int main()
 		expect(waitFor([&]() { drain(); return events[1] == 1; }, 7000), "finds Discord by itself soon after it opens");
 	}
 	DiscordQueue_Shutdown();
+	{
+		FakeDiscord discord(root + "/discord-ipc-0");
+		DiscordEventHandlers handlers = {};
+		handlers.ready = updatesHandlers;
+		const auto started = std::chrono::steady_clock::now();
+		Discord_Initialize("123456", &handlers, false, nullptr);
+		expect(waitFor([]() { return Discord_IsReady(); }) && std::chrono::steady_clock::now() - started < std::chrono::milliseconds(300), "connects without waiting for the next idle check");
+		expect(waitFor([]() { return nested; }), "a callback can change the handlers");
+		Discord_Shutdown();
+	}
 	{
 		FakeDiscord discord(root + "/discord-ipc-0");
 		discord.refuseId = true;

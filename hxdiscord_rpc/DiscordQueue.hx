@@ -64,7 +64,7 @@ extern class DiscordQueue
 		partyId:cpp.ConstCharStar, partySize:Int, partyMax:Int, partyPrivacy:Int, button1Label:cpp.ConstCharStar, button1Url:cpp.ConstCharStar,
 		button2Label:cpp.ConstCharStar, button2Url:cpp.ConstCharStar, matchSecret:cpp.ConstCharStar, joinSecret:cpp.ConstCharStar,
 		spectateSecret:cpp.ConstCharStar, instance:Bool, statusDisplayType:Int, stateUrl:cpp.ConstCharStar, detailsUrl:cpp.ConstCharStar,
-		largeImageUrl:cpp.ConstCharStar, smallImageUrl:cpp.ConstCharStar):Void;
+		largeImageUrl:cpp.ConstCharStar, smallImageUrl:cpp.ConstCharStar, name:cpp.ConstCharStar):Void;
 
 	@:native('DiscordQueue_SetActivityName')
 	static function SetActivityName(name:cpp.ConstCharStar):Void;

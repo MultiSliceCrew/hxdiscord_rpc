@@ -54,10 +54,12 @@ namespace
 		std::optional<std::string> detailsUrl;
 		std::optional<std::string> largeImageUrl;
 		std::optional<std::string> smallImageUrl;
+		std::optional<std::string> joinSecret;
+		std::optional<std::string> name;
 
 		bool operator==(const StoredPresence &other) const
 		{
-			return statusDisplayType == other.statusDisplayType && stateUrl == other.stateUrl && detailsUrl == other.detailsUrl &&
+			return joinSecret == other.joinSecret && name == other.name && statusDisplayType == other.statusDisplayType && stateUrl == other.stateUrl && detailsUrl == other.detailsUrl &&
 				largeImageUrl == other.largeImageUrl && smallImageUrl == other.smallImageUrl && type == other.type && state == other.state && details == other.details && startTimestamp == other.startTimestamp &&
 				endTimestamp == other.endTimestamp && largeImageKey == other.largeImageKey && largeImageText == other.largeImageText &&
 				smallImageKey == other.smallImageKey && smallImageText == other.smallImageText && partyId == other.partyId &&
@@ -112,6 +114,23 @@ namespace
 		return std::string(value);
 	}
 
+	// Discord counts characters, and a letter with an accent or an emoji is more than one byte
+	std::string CutText(const std::string &value, size_t limit)
+	{
+		size_t characters = 0;
+
+		for (size_t at = 0; at < value.size(); at++)
+		{
+			if ((static_cast<unsigned char>(value[at]) & 0xC0) == 0x80)
+				continue;
+
+			if (characters++ == limit)
+				return value.substr(0, at);
+		}
+
+		return value;
+	}
+
 	uint64_t Millis(int64_t value)
 	{
 		if (value <= 0)
@@ -159,13 +178,17 @@ namespace
 		stored.detailsUrl = Text(presence.detailsUrl);
 		stored.largeImageUrl = Text(presence.largeImageUrl);
 		stored.smallImageUrl = Text(presence.smallImageUrl);
+		stored.joinSecret = Text(presence.joinSecret);
+		stored.name = Text(presence.name);
 		return stored;
 	}
 
 	discordpp::Activity Build(const StoredPresence &presence)
 	{
 		discordpp::Activity activity;
-		if (Name)
+		if (presence.name)
+			activity.SetName(*presence.name);
+		else if (Name)
 			activity.SetName(*Name);
 		activity.SetType(static_cast<discordpp::ActivityTypes>(presence.type));
 		activity.SetState(presence.state);
@@ -207,6 +230,15 @@ namespace
 			party.SetMaxSize(presence.partyMax);
 			party.SetPrivacy(presence.partyPrivacy == 1 ? discordpp::ActivityPartyPrivacy::Public : discordpp::ActivityPartyPrivacy::Private);
 			activity.SetParty(party);
+
+			if (presence.joinSecret)
+			{
+				discordpp::ActivitySecrets secrets;
+				secrets.SetJoin(*presence.joinSecret);
+				activity.SetSecrets(secrets);
+				activity.SetSupportedPlatforms(
+					discordpp::ActivityGamePlatforms::Desktop | discordpp::ActivityGamePlatforms::IOS | discordpp::ActivityGamePlatforms::Android);
+			}
 		}
 
 		for (const StoredButton &entry : presence.buttons)
@@ -215,7 +247,7 @@ namespace
 				continue;
 
 			discordpp::ActivityButton button;
-			button.SetLabel(entry.label->substr(0, 32));
+			button.SetLabel(CutText(*entry.label, 32));
 			button.SetUrl(*entry.url);
 			activity.AddButton(button);
 		}
@@ -524,6 +556,10 @@ namespace hxdiscord_social
 
 			Client->SetApplicationId(applicationId);
 			Client->SetStatusChangedCallback(StatusChanged);
+			Client->SetActivityJoinCallback([](std::string joinSecret) {
+				std::lock_guard<std::recursive_mutex> guard(Lock);
+				Report(hxdiscord_social::Event::Join, 0, joinSecret);
+			});
 			Client->SetTokenExpirationCallback([]() {
 				std::lock_guard<std::recursive_mutex> guard(Lock);
 				Refresh();

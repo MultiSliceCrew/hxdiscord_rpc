@@ -313,6 +313,11 @@ extern class DiscordRichPresence
 	 * URL opened when the small image is clicked.
 	 */
 	var smallImageUrl:cpp.ConstCharStar;
+
+	/**
+	 * The name shown instead of the name of the application.
+	 */
+	var name:cpp.ConstCharStar;
 }
 
 /**

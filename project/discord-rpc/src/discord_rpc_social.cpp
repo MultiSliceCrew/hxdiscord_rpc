@@ -127,6 +127,10 @@ void Discord_RunCallbacks(void)
 				if (handlers.authorizationRequired != nullptr)
 					handlers.authorizationRequired();
 				break;
+			case hxdiscord_social::Event::Join:
+				if (handlers.joinGame != nullptr)
+					handlers.joinGame(entry.message.c_str());
+				break;
 		}
 	}
 }
@@ -168,6 +172,8 @@ void Discord_UpdatePresence(const DiscordRichPresence *presence)
 	data.detailsUrl = presence->detailsUrl;
 	data.largeImageUrl = presence->largeImageUrl;
 	data.smallImageUrl = presence->smallImageUrl;
+	data.joinSecret = presence->joinSecret;
+	data.name = presence->name;
 
 	hxdiscord_social::Update(data);
 }

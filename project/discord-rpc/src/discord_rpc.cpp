@@ -15,6 +15,10 @@
 #include <TargetConditionals.h>
 #endif
 
+#ifdef _MSC_VER
+#include <windows.h>
+#endif
+
 #ifndef DISCORD_DISABLE_IO_THREAD
 #include <condition_variable>
 #include <thread>
@@ -90,6 +94,8 @@ static std::set<int> WaitingCommands;
 static std::deque<Reply> Replies;
 static std::atomic_int WaitingReplies{0};
 static std::atomic_bool Rejected{false};
+static std::atomic_bool Greeting{false};
+static std::string ActivityName;
 
 // We want to auto connect, and retry on failure, but not as fast as possible.
 // This does expoential backoff from 0.5 seconds to 1 minute
@@ -113,6 +119,7 @@ class IoThreadHolder
 {
 private:
 	std::atomic_bool keepRunning{true};
+	std::atomic_bool finished{false};
 	std::mutex waitForIOMutex;
 	std::condition_variable waitForIOActivity;
 	std::thread ioThread;
@@ -121,6 +128,7 @@ public:
 	void Start()
 	{
 		keepRunning.store(true);
+		finished.store(false);
 		ioThread = std::thread(
 		    [&]()
 		    {
@@ -128,9 +136,10 @@ public:
 			    while (keepRunning.load())
 			    {
 				    std::unique_lock<std::mutex> lock(waitForIOMutex);
-				    waitForIOActivity.wait_for(lock, std::chrono::milliseconds(WaitingReplies.load() > 0 ? 25 : 500));
+				    waitForIOActivity.wait_for(lock, std::chrono::milliseconds(WaitingReplies.load() > 0 || Greeting.load() ? 25 : 500));
 				    Discord_UpdateConnection();
 			    }
+			    finished.store(true);
 		    });
 	}
 
@@ -145,8 +154,21 @@ public:
 
 		Notify();
 
-		if (ioThread.joinable())
-			ioThread.join();
+		if (!ioThread.joinable())
+			return;
+
+#ifdef _MSC_VER
+		// A Discord that hangs never takes what was written to its pipe, and the game would wait for it to close
+		for (int tries = 0; tries < 100 && !finished.load(); ++tries)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+			if (!finished.load())
+				CancelSynchronousIo((HANDLE)ioThread.native_handle());
+		}
+#endif
+
+		ioThread.join();
 	}
 
 	~IoThreadHolder()
@@ -275,6 +297,7 @@ static void Discord_UpdateConnection(void)
 			    std::chrono::system_clock::now() + std::chrono::duration<int64_t, std::milli>{ReconnectTimeMs.nextDelay()};
 
 			Connection->Open();
+			Greeting.store(Connection->state == RpcConnection::State::SentHandshake);
 		}
 	}
 	else
@@ -384,7 +407,7 @@ static void Discord_UpdateConnection(void)
 			}
 		}
 
-		if (UpdatePresence.exchange(false) && QueuedPresence.length)
+		if (UpdatePresence.exchange(false))
 		{
 			QueuedMessage local;
 
@@ -394,7 +417,7 @@ static void Discord_UpdateConnection(void)
 				local.Copy(QueuedPresence);
 			}
 
-			if (!Connection->Write(local.buffer, local.length))
+			if (local.length && !Connection->Write(local.buffer, local.length))
 				UpdatePresence.exchange(true);
 		}
 
@@ -515,11 +538,8 @@ void Discord_Initialize(const char *applicationId, DiscordEventHandlers *handler
 
 		WasAvailable = true;
 
-		if (QueuedPresence.length > 0)
-		{
-			UpdatePresence.exchange(true);
-			SignalIOActivity();
-		}
+		UpdatePresence.exchange(true);
+		SignalIOActivity();
 
 		auto data = GetObjMember(&readyMessage, "data");
 		auto user = GetObjMember(data, "user");
@@ -578,6 +598,7 @@ void Discord_Shutdown(void)
 	}
 
 	Rejected.store(false);
+	Greeting.store(false);
 	WasUserUpdated.store(false);
 	SentPresence.store(0);
 	AcceptedPresence.store(0);
@@ -597,7 +618,16 @@ void Discord_UpdatePresence(const DiscordRichPresence *presence)
 		std::lock_guard<std::mutex> guard(PresenceMutex);
 		const int nonce = Nonce++;
 		SentPresence.store(nonce);
-		QueuedPresence.length = JsonWriteRichPresenceObj(QueuedPresence.buffer, sizeof(QueuedPresence.buffer), nonce, Pid, presence);
+
+		if (presence != nullptr && !(presence->name && presence->name[0]) && !ActivityName.empty())
+		{
+			DiscordRichPresence named = *presence;
+			named.name = ActivityName.c_str();
+			QueuedPresence.length = JsonWriteRichPresenceObj(QueuedPresence.buffer, sizeof(QueuedPresence.buffer), nonce, Pid, &named);
+		}
+		else
+			QueuedPresence.length = JsonWriteRichPresenceObj(QueuedPresence.buffer, sizeof(QueuedPresence.buffer), nonce, Pid, presence);
+
 		UpdatePresence.exchange(true);
 	}
 
@@ -611,7 +641,8 @@ void Discord_ClearPresence(void)
 
 void Discord_SetActivityName(const char *name)
 {
-	(void)name;
+	std::lock_guard<std::mutex> guard(PresenceMutex);
+	ActivityName = name != nullptr ? name : "";
 }
 
 void Discord_Respond(const char *userId, DiscordActivityJoinRequestReply reply)
@@ -673,54 +704,46 @@ static void CallWithUser(void (*callback)(const DiscordUser *), const User &sour
 	callback(&user);
 }
 
+// A callback may change the handlers, so none is called while they are locked
+static DiscordEventHandlers CurrentHandlers()
+{
+	std::lock_guard<std::mutex> guard(HandlerMutex);
+	return Handlers;
+}
+
+static User CurrentUser()
+{
+	std::lock_guard<std::mutex> guard(UserMutex);
+	return connectedUser;
+}
+
 void Discord_RunCallbacks(void)
 {
 	if (!Connection)
 		return;
 
-	bool wasDisconnected = WasJustDisconnected.exchange(false);
-	bool isConnected = Connection->IsOpen();
+	const bool wasDisconnected = WasJustDisconnected.exchange(false);
+	const bool isConnected = Connection->IsOpen();
+
+	auto disconnected = []()
+	{
+		if (auto callback = CurrentHandlers().disconnected)
+			callback(LastDisconnectErrorCode, LastDisconnectErrorMessage);
+	};
 
 	if (isConnected && wasDisconnected)
-	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.disconnected)
-			Handlers.disconnected(LastDisconnectErrorCode, LastDisconnectErrorMessage);
-	}
+		disconnected();
 
 	if (WasJustConnected.exchange(false))
 	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.ready)
-		{
-			User user;
-
-			{
-				std::lock_guard<std::mutex> userGuard(UserMutex);
-				user = connectedUser;
-			}
-
-			CallWithUser(Handlers.ready, user);
-		}
+		if (auto callback = CurrentHandlers().ready)
+			CallWithUser(callback, CurrentUser());
 	}
 
 	if (WasUserUpdated.exchange(false))
 	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.userUpdated)
-		{
-			User user;
-
-			{
-				std::lock_guard<std::mutex> userGuard(UserMutex);
-				user = connectedUser;
-			}
-
-			CallWithUser(Handlers.userUpdated, user);
-		}
+		if (auto callback = CurrentHandlers().userUpdated)
+			CallWithUser(callback, CurrentUser());
 	}
 
 	std::deque<Reply> replies;
@@ -732,62 +755,45 @@ void Discord_RunCallbacks(void)
 
 	for (const Reply &reply : replies)
 	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
+		const DiscordEventHandlers handlers = CurrentHandlers();
 
 		if (reply.id > 0)
 		{
-			if (Handlers.commandReply)
-				Handlers.commandReply(reply.id, reply.ok, reply.code, reply.json.c_str());
+			if (handlers.commandReply)
+				handlers.commandReply(reply.id, reply.ok, reply.code, reply.json.c_str());
 		}
-		else if (Handlers.dispatched)
-			Handlers.dispatched(reply.event.c_str(), reply.json.c_str());
+		else if (handlers.dispatched)
+			handlers.dispatched(reply.event.c_str(), reply.json.c_str());
 	}
 
 	if (GotErrorMessage.exchange(false))
 	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.errored)
-			Handlers.errored(LastErrorCode, LastErrorMessage);
+		if (auto callback = CurrentHandlers().errored)
+			callback(LastErrorCode, LastErrorMessage);
 	}
 
 	if (WasJoinGame.exchange(false))
 	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.joinGame)
-			Handlers.joinGame(JoinGameSecret);
+		if (auto callback = CurrentHandlers().joinGame)
+			callback(JoinGameSecret);
 	}
 
 	if (WasSpectateGame.exchange(false))
 	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.spectateGame)
-			Handlers.spectateGame(SpectateGameSecret);
+		if (auto callback = CurrentHandlers().spectateGame)
+			callback(SpectateGameSecret);
 	}
 
 	while (JoinAskQueue.HavePendingSends())
 	{
-		auto req = JoinAskQueue.GetNextSendMessage();
-
-		{
-			std::lock_guard<std::mutex> guard(HandlerMutex);
-
-			if (Handlers.joinRequest)
-				CallWithUser(Handlers.joinRequest, *req);
-		}
+		if (auto callback = CurrentHandlers().joinRequest)
+			CallWithUser(callback, *JoinAskQueue.GetNextSendMessage());
 
 		JoinAskQueue.CommitSend();
 	}
 
 	if (!isConnected && wasDisconnected)
-	{
-		std::lock_guard<std::mutex> guard(HandlerMutex);
-
-		if (Handlers.disconnected)
-			Handlers.disconnected(LastDisconnectErrorCode, LastDisconnectErrorMessage);
-	}
+		disconnected();
 }
 
 void Discord_UpdateHandlers(DiscordEventHandlers *newHandlers)

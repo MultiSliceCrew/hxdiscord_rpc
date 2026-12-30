@@ -43,7 +43,15 @@ enum DiscordEvent
 
 class DiscordPresence
 {
-	public var type:Int = 0;
+	/**
+	 * What the player is doing: one of `DiscordActivityKind`.
+	 */
+	public var type:DiscordActivityKind = DiscordActivityKind.Playing;
+
+	/**
+	 * The name shown instead of the name of the application, like "Playing My Game: Chapter Two".
+	 */
+	public var name:String = null;
 	public var state:String = null;
 	public var details:String = null;
 	public var startTimestamp:Float = 0;
@@ -64,7 +72,10 @@ class DiscordPresence
 	public var joinSecret:String = null;
 	public var spectateSecret:String = null;
 	public var instance:Bool = false;
-	public var statusDisplayType:Int = 0;
+	/**
+	 * What the member list shows after "Playing": one of `DiscordStatusText`.
+	 */
+	public var statusDisplayType:DiscordStatusText = DiscordStatusText.Name;
 	public var stateUrl:String = null;
 	public var detailsUrl:String = null;
 	public var largeImageUrl:String = null;
@@ -119,6 +130,18 @@ class DiscordPresence
 		return this;
 	}
 
+	/**
+	 * Show a song with its progress bar, like a music app does.
+	 */
+	public function song(title:String, ?artist:String, elapsed:Float = 0, length:Float = 0):DiscordPresence
+	{
+		type = DiscordActivityKind.Listening;
+		details = title;
+		state = artist;
+		statusDisplayType = DiscordStatusText.Details;
+		return progress(elapsed, length);
+	}
+
 	public function setLargeImage(key:String, ?text:String, ?url:String):DiscordPresence
 	{
 		largeImageKey = DiscordAssets.resolve(key);
@@ -156,6 +179,7 @@ class DiscordPresence
 
 	public function limit():DiscordPresence
 	{
+		name = cut(name, 128, 2);
 		state = cut(state, 128, 2);
 		details = cut(details, 128, 2);
 		largeImageText = cut(largeImageText, 128, 2);
@@ -175,16 +199,27 @@ class DiscordPresence
 		return this;
 	}
 
-	public function equals(other:Null<DiscordPresence>):Bool
+	/**
+	 * Whether both show the same, with times that are at most `tolerance` seconds apart.
+	 */
+	public function equals(other:Null<DiscordPresence>, tolerance:Float = 0):Bool
 	{
 		if (other == null)
 			return false;
 		for (field in Reflect.fields(this))
 		{
+			if (tolerance > 0 && (field == 'startTimestamp' || field == 'endTimestamp'))
+				continue;
 			if (Reflect.field(this, field) != Reflect.field(other, field))
 				return false;
 		}
-		return true;
+		return tolerance <= 0
+			|| (sameTime(startTimestamp, other.startTimestamp, tolerance) && sameTime(endTimestamp, other.endTimestamp, tolerance));
+	}
+
+	static function sameTime(a:Float, b:Float, tolerance:Float):Bool
+	{
+		return (a > 0) == (b > 0) && Math.abs(a - b) <= tolerance;
 	}
 
 	static function cut(value:Null<String>, max:Int, min:Int):Null<String>
@@ -211,6 +246,9 @@ class DiscordPresence
 	public function problems():Array<String>
 	{
 		var found:Array<String> = [];
+		if (!type.known)
+			found.push('type $type is not one that Discord knows');
+		checkText(found, 'name', name, 128, 2);
 		checkText(found, 'state', state, 128, 2);
 		checkText(found, 'details', details, 128, 2);
 		checkText(found, 'largeImageText', largeImageText, 128, 2);
@@ -237,6 +275,10 @@ class DiscordPresence
 			found.push('partySize must be at least 1');
 		if (endTimestamp > 0 && startTimestamp > endTimestamp)
 			found.push('startTimestamp is after endTimestamp');
+		if (statusDisplayType == DiscordStatusText.State && !filled(state))
+			found.push('statusDisplayType shows the state, which is empty');
+		if (statusDisplayType == DiscordStatusText.Details && !filled(details))
+			found.push('statusDisplayType shows the details, which are empty');
 		if (filled(largeImageText) && !filled(largeImageKey))
 			found.push('largeImageText needs a largeImageKey');
 		if (filled(smallImageKey) && !filled(largeImageKey))
@@ -306,6 +348,7 @@ class DiscordPresence
 
 	public function fill(values:Map<String, String>):DiscordPresence
 	{
+		name = format(name, values);
 		state = format(state, values);
 		details = format(details, values);
 		largeImageText = format(largeImageText, values);
@@ -425,6 +468,11 @@ class DiscordEvents
 
 	public static var skipDuplicates:Bool = true;
 
+	/**
+	 * A presence whose times differ by at most this many seconds from the last one is a duplicate too.
+	 */
+	public static var timestampTolerance:Float = 1;
+
 	public static var minUpdateInterval:Float = 0;
 
 	public static var status(default, null):String = 'offline';
@@ -434,6 +482,8 @@ class DiscordEvents
 	public static var lastPresence(default, null):Null<DiscordPresence> = null;
 
 	static var pendingPresence:Null<DiscordPresence> = null;
+
+	static var pendingClear:Bool = false;
 
 	static var lastUpdateTime:Float = -1;
 
@@ -469,7 +519,7 @@ class DiscordEvents
 
 	static function get_pending():Bool
 	{
-		return pendingPresence != null;
+		return pendingPresence != null || pendingClear;
 	}
 
 	static function allowed(now:Float):Bool
@@ -506,6 +556,7 @@ class DiscordEvents
 		lastError = null;
 		lastPresence = null;
 		pendingPresence = null;
+		pendingClear = false;
 		lastUpdateTime = -1;
 		rateLimit.reset();
 		waiting = [];
@@ -523,6 +574,7 @@ class DiscordEvents
 		status = 'offline';
 		lastPresence = null;
 		pendingPresence = null;
+		pendingClear = false;
 		waiting = [];
 	}
 
@@ -532,7 +584,9 @@ class DiscordEvents
 			return;
 		DiscordQueue.Update();
 		expire(haxe.Timer.stamp());
-		if (pendingPresence != null && allowed(haxe.Timer.stamp()))
+		if (pendingClear && allowed(haxe.Timer.stamp()))
+			sendClear();
+		else if (pendingPresence != null && allowed(haxe.Timer.stamp()))
 		{
 			var presence:DiscordPresence = pendingPresence;
 			pendingPresence = null;
@@ -789,7 +843,8 @@ class DiscordEvents
 			return;
 
 		var limited:DiscordPresence = presence.copy().limit();
-		if (skipDuplicates && limited.equals(pendingPresence ?? lastPresence))
+		pendingClear = false;
+		if (skipDuplicates && limited.equals(pendingPresence ?? lastPresence, timestampTolerance))
 			return;
 		if (!allowed(haxe.Timer.stamp()))
 		{
@@ -802,7 +857,11 @@ class DiscordEvents
 
 	public static function flush():Void
 	{
-		if (!initialized || pendingPresence == null)
+		if (!initialized)
+			return;
+		if (pendingClear)
+			sendClear();
+		if (pendingPresence == null)
 			return;
 		var presence:DiscordPresence = pendingPresence;
 		pendingPresence = null;
@@ -821,7 +880,7 @@ class DiscordEvents
 			utf8(presence.partyId), presence.partySize, presence.partyMax, presence.partyPrivacy, utf8(presence.button1Label),
 			utf8(presence.button1Url), utf8(presence.button2Label), utf8(presence.button2Url), utf8(presence.matchSecret),
 			utf8(presence.joinSecret), utf8(presence.spectateSecret), presence.instance, presence.statusDisplayType, utf8(presence.stateUrl),
-			utf8(presence.detailsUrl), utf8(presence.largeImageUrl), utf8(presence.smallImageUrl));
+			utf8(presence.detailsUrl), utf8(presence.largeImageUrl), utf8(presence.smallImageUrl), utf8(presence.name));
 	}
 
 	public static function reconnect():Void
@@ -872,8 +931,53 @@ class DiscordEvents
 	{
 		lastPresence = null;
 		pendingPresence = null;
-		if (initialized)
-			Discord.ClearPresence();
+		if (!initialized)
+			return;
+		if (allowed(haxe.Timer.stamp()))
+			sendClear();
+		else
+			pendingClear = true;
+	}
+
+	static function sendClear():Void
+	{
+		pendingClear = false;
+		lastUpdateTime = haxe.Timer.stamp();
+		rateLimit.record(lastUpdateTime);
+		Discord.ClearPresence();
+	}
+
+	/**
+	 * Why the presence isn't showing, in words for the developer, or an empty list when nothing is wrong.
+	 */
+	public static function diagnose():Array<String>
+	{
+		if (!supported)
+			return ['Discord is not supported on this platform'];
+		if (!initialized)
+			return ['init was not called, or the application id is empty'];
+
+		var found:Array<String> = [];
+		if (rejected)
+			found.push('Discord does not know the application id');
+		else if (socialSdk && !authorized)
+			found.push('the player did not sign in to Discord');
+		else if (!ready)
+			found.push(running ? 'Discord is open, but did not answer yet' : 'Discord is not open');
+		if (lastError != null)
+			found.push('last error: $lastError');
+		if (pending)
+			found.push('a change waits ${Math.ceil(Math.max(rateLimit.waitTime(haxe.Timer.stamp()), 0))} seconds because of the limit of Discord');
+		if (lastPresence == null && pendingPresence == null)
+			found.push('no presence was sent');
+		else
+		{
+			for (problem in (pendingPresence ?? lastPresence).problems())
+				found.push(problem);
+			if (ready && !socialSdk && !pending && !presenceAccepted)
+				found.push('Discord did not accept the presence yet');
+		}
+		return found;
 	}
 
 	public static function respond(userId:String, accept:Bool):Void

@@ -112,6 +112,7 @@ size_t JsonWriteRichPresenceObj(char *dest, size_t maxLen, int nonce, int pid, c
 				WriteKey(writer, "type");
 				writer.Int(presence->type);
 
+				WriteOptionalString(writer, "name", presence->name);
 				WriteOptionalString(writer, "state", presence->state);
 				WriteOptionalString(writer, "details", presence->details);
 				WriteOptionalString(writer, "state_url", presence->stateUrl);
@@ -209,7 +210,7 @@ size_t JsonWriteRichPresenceObj(char *dest, size_t maxLen, int nonce, int pid, c
 		}
 	}
 
-	return writer.Size();
+	return writer.Full() ? 0 : writer.Size();
 }
 
 size_t JsonWriteHandshakeObj(char *dest, size_t maxLen, int version, const char *applicationId)

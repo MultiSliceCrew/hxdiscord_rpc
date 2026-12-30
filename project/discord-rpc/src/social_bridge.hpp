@@ -32,6 +32,8 @@ namespace hxdiscord_social
 		const char *detailsUrl;
 		const char *largeImageUrl;
 		const char *smallImageUrl;
+		const char *joinSecret;
+		const char *name;
 	};
 
 	struct User
@@ -47,7 +49,8 @@ namespace hxdiscord_social
 		Ready,
 		Disconnected,
 		Errored,
-		AuthorizationRequired
+		AuthorizationRequired,
+		Join
 	};
 
 	typedef void (*EventCallback)(Event event, int code, const char *message);
