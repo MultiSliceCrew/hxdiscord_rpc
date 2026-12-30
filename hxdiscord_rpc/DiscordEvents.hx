@@ -43,14 +43,8 @@ enum DiscordEvent
 
 class DiscordPresence
 {
-	/**
-	 * What the player is doing: one of `DiscordActivityKind`.
-	 */
 	public var type:DiscordActivityKind = DiscordActivityKind.Playing;
 
-	/**
-	 * The name shown instead of the name of the application, like "Playing My Game: Chapter Two".
-	 */
 	public var name:String = null;
 	public var state:String = null;
 	public var details:String = null;
@@ -72,9 +66,6 @@ class DiscordPresence
 	public var joinSecret:String = null;
 	public var spectateSecret:String = null;
 	public var instance:Bool = false;
-	/**
-	 * What the member list shows after "Playing": one of `DiscordStatusText`.
-	 */
 	public var statusDisplayType:DiscordStatusText = DiscordStatusText.Name;
 	public var stateUrl:String = null;
 	public var detailsUrl:String = null;
@@ -130,9 +121,6 @@ class DiscordPresence
 		return this;
 	}
 
-	/**
-	 * Show a song with its progress bar, like a music app does.
-	 */
 	public function song(title:String, ?artist:String, elapsed:Float = 0, length:Float = 0):DiscordPresence
 	{
 		type = DiscordActivityKind.Listening;
@@ -199,9 +187,6 @@ class DiscordPresence
 		return this;
 	}
 
-	/**
-	 * Whether both show the same, with times that are at most `tolerance` seconds apart.
-	 */
 	public function equals(other:Null<DiscordPresence>, tolerance:Float = 0):Bool
 	{
 		if (other == null)
@@ -468,9 +453,6 @@ class DiscordEvents
 
 	public static var skipDuplicates:Bool = true;
 
-	/**
-	 * A presence whose times differ by at most this many seconds from the last one is a duplicate too.
-	 */
 	public static var timestampTolerance:Float = 1;
 
 	public static var minUpdateInterval:Float = 0;
@@ -947,9 +929,6 @@ class DiscordEvents
 		Discord.ClearPresence();
 	}
 
-	/**
-	 * Why the presence isn't showing, in words for the developer, or an empty list when nothing is wrong.
-	 */
 	public static function diagnose():Array<String>
 	{
 		if (!supported)

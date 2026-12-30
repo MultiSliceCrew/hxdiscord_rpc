@@ -158,7 +158,6 @@ public:
 			return;
 
 #ifdef _MSC_VER
-		// A Discord that hangs never takes what was written to its pipe, and the game would wait for it to close
 		for (int tries = 0; tries < 100 && !finished.load(); ++tries)
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -704,7 +703,6 @@ static void CallWithUser(void (*callback)(const DiscordUser *), const User &sour
 	callback(&user);
 }
 
-// A callback may change the handlers, so none is called while they are locked
 static DiscordEventHandlers CurrentHandlers()
 {
 	std::lock_guard<std::mutex> guard(HandlerMutex);

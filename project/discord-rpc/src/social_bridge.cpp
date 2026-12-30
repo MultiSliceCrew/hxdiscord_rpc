@@ -114,7 +114,6 @@ namespace
 		return std::string(value);
 	}
 
-	// Discord counts characters, and a letter with an accent or an emoji is more than one byte
 	std::string CutText(const std::string &value, size_t limit)
 	{
 		size_t characters = 0;

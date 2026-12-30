@@ -314,9 +314,6 @@ extern class DiscordRichPresence
 	 */
 	var smallImageUrl:cpp.ConstCharStar;
 
-	/**
-	 * The name shown instead of the name of the application.
-	 */
 	var name:cpp.ConstCharStar;
 }
 

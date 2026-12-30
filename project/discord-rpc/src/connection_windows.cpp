@@ -14,7 +14,6 @@ struct BaseConnectionWin : public BaseConnection
 
 static BaseConnectionWin Connection;
 
-// The thread that connects also has to notice that the game closes, so a busy Discord isn't waited for long
 static const DWORD BusyWait{250};
 
 BaseConnection *BaseConnection::Create()
@@ -56,7 +55,6 @@ bool BaseConnection::Open()
 				continue;
 		}
 
-		// Another Discord can be open next to one that is busy, or that runs as administrator
 		if (pipeName[pipeDigit] == L'9')
 			return false;
 
